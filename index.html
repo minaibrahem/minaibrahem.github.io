@@ -53,6 +53,10 @@
     window.addEventListener("deviceorientationabsolute", blockGyroEvent, { capture: true, passive: false });
   })();
 
+  function isAndroidNativeBridgeAvailable() {
+    return Boolean(window.AndroidBridge && typeof window.AndroidBridge.loginOneSignal === 'function');
+  }
+
   function normalizeComparablePhone(val) {
     let digits = String(val || '')
       .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
@@ -89,53 +93,64 @@
     } catch (_) {}
   }
 
- async function bindCustomerOneSignalUser(OneSignal, rawPhone) {
-  return enqueueOneSignalTask(async () => {
-    const cleanPhone = normalizeComparablePhone(rawPhone);
-    console.log("[OneSignal Bind Attempt]", { rawPhone, cleanPhone, savedUser: localStorage.getItem('miro_user') });
-    if (!OneSignal || !OneSignal.User || !cleanPhone) return;
+  async function bindCustomerOneSignalUser(OneSignal, rawPhone) {
+    return enqueueOneSignalTask(async () => {
+      const cleanPhone = normalizeComparablePhone(rawPhone);
+      if (!cleanPhone) return;
 
-    try {
-      await ensurePushOptedIn(OneSignal);
+      if (isAndroidNativeBridgeAvailable()) {
+        try {
+          window.AndroidBridge.loginOneSignal(cleanPhone);
+          __lastBoundOneSignalPhone = cleanPhone;
+          __lastTaggedOneSignalPhone = cleanPhone;
+        } catch (_) {}
+        return;
+      }
 
-      const currentExtId = OneSignal.User.externalId ? String(OneSignal.User.externalId).trim() : '';
-      if (__lastBoundOneSignalPhone !== cleanPhone || currentExtId !== cleanPhone) {
-        if (currentExtId && currentExtId !== cleanPhone && typeof OneSignal.logout === 'function') {
-          try {
-            await OneSignal.logout();
-            await new Promise(resolve => setTimeout(resolve, 900));
-          } catch (_) {}
+      if (!OneSignal || !OneSignal.User) return;
+
+      try {
+        await ensurePushOptedIn(OneSignal);
+
+        const currentExtId = OneSignal.User.externalId ? String(OneSignal.User.externalId).trim() : '';
+        if (__lastBoundOneSignalPhone !== cleanPhone || currentExtId !== cleanPhone) {
+          if (currentExtId && currentExtId !== cleanPhone && typeof OneSignal.logout === 'function') {
+            try {
+              await OneSignal.logout();
+              await new Promise(resolve => setTimeout(resolve, 900));
+            } catch (_) {}
+          }
+
+          await OneSignal.login(cleanPhone);
+          __lastBoundOneSignalPhone = cleanPhone;
+          __lastTaggedOneSignalPhone = null;
+          await new Promise(resolve => setTimeout(resolve, 700));
         }
 
-        await OneSignal.login(cleanPhone);
-        __lastBoundOneSignalPhone = cleanPhone;
-        __lastTaggedOneSignalPhone = null;
-        await new Promise(resolve => setTimeout(resolve, 700));
+        if (__lastTaggedOneSignalPhone !== cleanPhone && typeof OneSignal.User.addTag === 'function') {
+          await OneSignal.User.addTag("user_phone", cleanPhone);
+          __lastTaggedOneSignalPhone = cleanPhone;
+          await new Promise(resolve => setTimeout(resolve, 400));
+        }
+
+        await ensurePushOptedIn(OneSignal);
+      } catch (err) {
+        console.warn("[OneSignal Bind Error]", err);
       }
-
-      if (__lastTaggedOneSignalPhone !== cleanPhone && typeof OneSignal.User.addTag === 'function') {
-        await OneSignal.User.addTag("user_phone", cleanPhone);
-        __lastTaggedOneSignalPhone = cleanPhone;
-        await new Promise(resolve => setTimeout(resolve, 400));
-      }
-
-      await ensurePushOptedIn(OneSignal);
-
-      console.log("[OneSignal Bound]", {
-        requestedPhone: cleanPhone,
-        externalId: OneSignal.User.externalId,
-        optedIn: OneSignal.User && OneSignal.User.PushSubscription ? OneSignal.User.PushSubscription.optedIn : null
-      });
-    } catch (err) {
-      console.warn("[OneSignal Bind Error]", err);
-    }
-  });
-}
+    });
+  }
 
   function logoutOneSignalUser() {
     __lastBoundOneSignalPhone = null;
     __lastTaggedOneSignalPhone = null;
     return enqueueOneSignalTask(async () => {
+      if (window.AndroidBridge && typeof window.AndroidBridge.logoutOneSignal === 'function') {
+        try {
+          window.AndroidBridge.logoutOneSignal();
+        } catch (_) {}
+        return;
+      }
+
       window.OneSignalDeferred = window.OneSignalDeferred || [];
       await new Promise((resolve) => {
         OneSignalDeferred.push(async function(OneSignal) {
@@ -152,74 +167,83 @@
   }
 </script>
 
-<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
 <script>
-  window.OneSignalDeferred = window.OneSignalDeferred || [];
-  window.OneSignalDeferred.push(async function(OneSignal) {
-    try {
-      const currentHost = window.location.hostname;
-      const isAllowedOrigin = currentHost.includes('minaibrahem.github.io') || currentHost.includes('localhost') || currentHost.includes('127.0.0.1') || currentHost.includes('googusercontent.com') || currentHost.includes('scf.usercontent.goog');
-
-      if (!isAllowedOrigin) {
-        console.warn("OneSignal initialized outside permitted production domain.");
-      }
-
-      await OneSignal.init({
-        appId: "8075561a-0c1e-4c91-923a-a0afab42831c",
-        allowLocalhostAsSecureOrigin: true
-      });
-
-      await ensurePushOptedIn(OneSignal);
-
+  if (!isAndroidNativeBridgeAvailable()) {
+    var osScript = document.createElement('script');
+    osScript.src = "https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js";
+    osScript.defer = true;
+    document.head.appendChild(osScript);
+  }
+</script>
+<script>
+  if (!isAndroidNativeBridgeAvailable()) {
+    window.OneSignalDeferred = window.OneSignalDeferred || [];
+    window.OneSignalDeferred.push(async function(OneSignal) {
       try {
-        if (typeof Notification !== "undefined" && Notification.permission === "default") {
-          await OneSignal.Slidedown.promptPush();
+        const currentHost = window.location.hostname;
+        const isAllowedOrigin = currentHost.includes('minaibrahem.github.io') || currentHost.includes('localhost') || currentHost.includes('127.0.0.1') || currentHost.includes('googusercontent.com') || currentHost.includes('scf.usercontent.goog');
+
+        if (!isAllowedOrigin) {
+          console.warn("OneSignal initialized outside permitted production domain.");
         }
-      } catch(err) {
-        console.log("Slidedown error:", err);
-      }
 
-      let savedUser = localStorage.getItem('miro_user');
-      if (savedUser) {
+        await OneSignal.init({
+          appId: "8075561a-0c1e-4c91-923a-a0afab42831c",
+          allowLocalhostAsSecureOrigin: true
+        });
+
+        await ensurePushOptedIn(OneSignal);
+
         try {
-          let uData = JSON.parse(savedUser);
-          if (uData && uData.phone) {
-            await bindCustomerOneSignalUser(OneSignal, uData.phone);
+          if (typeof Notification !== "undefined" && Notification.permission === "default") {
+            await OneSignal.Slidedown.promptPush();
           }
-        } catch(e) {}
-      }
+        } catch(err) {
+          console.log("Slidedown error:", err);
+        }
 
-      OneSignal.Notifications.addEventListener('foregroundWillDisplay', function(event) {
+        let savedUser = localStorage.getItem('miro_user');
+        if (savedUser) {
           try {
-              var notifData = event && event.notification ? event.notification : null;
-              if (notifData) {
-                  var title = notifData.title || "إشعار جديد";
-                  var body = notifData.body || "";
-                  if (typeof addNotificationToCenter === 'function') {
-                      addNotificationToCenter(title, body);
-                  }
-              }
-          } catch (_) {}
-      });
-
-      OneSignal.Notifications.addEventListener('click', function(event) {
-          try {
-              const notifData = event && event.notification ? event.notification : null;
-              if (notifData && typeof addNotificationToCenter === 'function') {
-                  addNotificationToCenter(notifData.title || "إشعار جديد", notifData.body || "");
-              }
-              if (event && typeof event.preventDefault === 'function') {
-                  event.preventDefault();
-              }
-              const targetUrl = (notifData && notifData.launchURL) ? notifData.launchURL : window.location.href;
-              if (targetUrl && targetUrl !== window.location.href) {
-                  window.location.assign(targetUrl);
-              }
+            let uData = JSON.parse(savedUser);
+            if (uData && uData.phone) {
+              await bindCustomerOneSignalUser(OneSignal, uData.phone);
+            }
           } catch(e) {}
-      });
+        }
 
-    } catch (sdkErr) {}
-  });
+        OneSignal.Notifications.addEventListener('foregroundWillDisplay', function(event) {
+            try {
+                var notifData = event && event.notification ? event.notification : null;
+                if (notifData) {
+                    var title = notifData.title || "إشعار جديد";
+                    var body = notifData.body || "";
+                    if (typeof addNotificationToCenter === 'function') {
+                        addNotificationToCenter(title, body);
+                    }
+                }
+            } catch (_) {}
+        });
+
+        OneSignal.Notifications.addEventListener('click', function(event) {
+            try {
+                const notifData = event && event.notification ? event.notification : null;
+                if (notifData && typeof addNotificationToCenter === 'function') {
+                    addNotificationToCenter(notifData.title || "إشعار جديد", notifData.body || "");
+                }
+                if (event && typeof event.preventDefault === 'function') {
+                    event.preventDefault();
+                }
+                const targetUrl = (notifData && notifData.launchURL) ? notifData.launchURL : window.location.href;
+                if (targetUrl && targetUrl !== window.location.href) {
+                    window.location.assign(targetUrl);
+                }
+            } catch(e) {}
+        });
+
+      } catch (sdkErr) {}
+    });
+  }
 
   if ('serviceWorker' in navigator) {
       navigator.serviceWorker.addEventListener('message', function(event) {
@@ -684,7 +708,7 @@
             if (statusText) statusText.textContent = "يرجى رفع صورة (Screenshot) إيصال التحويل لنتحقق من المبلغ تلقائياً.";
         }
 
-       async function processReceiptImage() {
+        async function processReceiptImage() {
             if (!isStoreOpenForOrders()) return;
 
             const fileInput = document.getElementById('receiptFileInput');
@@ -928,12 +952,7 @@
             localStorage.setItem('miro_user', JSON.stringify(state.user));
             tempRegistrationData = null;
 
-            if (__lastBoundOneSignalPhone !== phone || __lastTaggedOneSignalPhone !== phone) {
-                window.OneSignalDeferred = window.OneSignalDeferred || [];
-                OneSignalDeferred.push(async function(OneSignal) {
-                    await bindCustomerOneSignalUser(OneSignal, phone);
-                });
-            }
+            bindCustomerOneSignalUser(window.OneSignal, phone);
 
             updateProfileUI();
             updateCartUI();
@@ -1155,6 +1174,7 @@
                 try {
                     const response = await fetch(state.settings.scriptUrl, {
                         method: 'POST',
+                        redirect: 'follow',
                         body: JSON.stringify({ action: 'cancel', order_id: orderId })
                     });
                     const resData = await response.json();
@@ -1173,6 +1193,7 @@
                 try {
                     const response = await fetch(state.settings.scriptUrl, {
                         method: 'POST',
+                        redirect: 'follow',
                         body: JSON.stringify({ action: 'uncancel', order_id: orderId })
                     });
                     const resData = await response.json();
@@ -1491,7 +1512,7 @@
 
             let resData = null;
             try {
-                const response = await fetch(state.settings.scriptUrl, { method: 'POST', body: JSON.stringify(payload) });
+                const response = await fetch(state.settings.scriptUrl, { method: 'POST', redirect: 'follow', body: JSON.stringify(payload) });
                 resData = await response.json();
             } catch (e) {
                 console.log("Submit order error:", e);
@@ -1650,6 +1671,7 @@
                 try {
                     const regResponse = await fetch(state.settings.scriptUrl, {
                         method: 'POST',
+                        redirect: 'follow',
                         body: JSON.stringify({ action: 'register', phone, name, email, address, password, status: 'قيد الانتظار' })
                     });
                     regResData = await regResponse.json();
@@ -1663,10 +1685,7 @@
 
                 tempRegistrationData = { phone, name, email, address, password };
 
-                window.OneSignalDeferred = window.OneSignalDeferred || [];
-                OneSignalDeferred.push(async function(OneSignal) {
-                    await bindCustomerOneSignalUser(OneSignal, phone);
-                });
+                bindCustomerOneSignalUser(window.OneSignal, phone);
 
                 const waUrl = `https://wa.me/201002669119?text=${encodeURIComponent(`مرحباً ميرو ماركت، طلب تفعيل حساب جديد:\nالاسم: ${name}\nالبريد الإلكتروني: ${email}\nرقم الجوال: ${phone}`)}`;
                 document.getElementById('btnSendWhatsappMsg').href = waUrl;
