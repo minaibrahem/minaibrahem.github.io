@@ -60,7 +60,7 @@
   function normalizeComparablePhone(val) {
     let digits = String(val || '')
       .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
-      .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵٦٧٨٩'.indexOf(d))
+      .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
       .replace(/\D/g, '');
     if (digits.startsWith('20') && digits.length >= 12) {
       digits = digits.slice(2);
@@ -621,6 +621,41 @@
 
     <script>
         const INSTAPAY_PHONE = "01002669119";
+        const FALLBACK_PRODUCT_IMAGE = "https://images.unsplash.com/photo-1540420773420-3366772f4999?w=400";
+
+        function isProductAvailable(prod) {
+            if (!prod) return false;
+
+            const rawState = (typeof prod.state !== 'undefined' && prod.state !== null && String(prod.state).trim() !== '')
+                ? prod.state
+                : ((typeof prod.available !== 'undefined' && prod.available !== null && String(prod.available).trim() !== '')
+                    ? prod.available
+                    : prod.status);
+
+            if (rawState === false) return false;
+            if (typeof rawState === 'undefined' || rawState === null || String(rawState).trim() === '') return true;
+
+            const val = String(rawState).trim().toLowerCase();
+            if ([
+                'false', '0', 'no', 'inactive', 'unavailable',
+                'غير متاح', 'غير متاحة', 'غيرمتاح', 'غيرمتاحة',
+                'مغلق', 'متوقف', 'محذوف'
+            ].includes(val)) {
+                return false;
+            }
+
+            return true;
+        }
+
+        function normalizeProductImageUrl(url) {
+            const raw = String(url || '').trim();
+            if (!raw) return FALLBACK_PRODUCT_IMAGE;
+            const match = raw.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || raw.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+            if (match && match[1]) {
+                return `https://drive.google.com/thumbnail?id=${match[1]}&sz=w600`;
+            }
+            return raw;
+        }
 
         function parseStoreOpenValue(val) {
             if (typeof val === 'undefined' || val === null) return true;
@@ -684,14 +719,16 @@
             const removedNames = [];
 
             for (const item of state.cart) {
-                const fresh = state.products.find(p => String(p.id) === String(item.id) && p.available !== false);
+                const fresh = state.products.find(
+                    p => String(p.id).trim() === String(item.id).trim() && isProductAvailable(p)
+                );
                 if (fresh) {
                     validCart.push({
                         ...item,
                         id: fresh.id,
                         name: fresh.name || item.name,
                         price: Number(fresh.price) || 0,
-                        image: fresh.image || item.image,
+                        image: normalizeProductImageUrl(fresh.image || item.image),
                         unit: fresh.unit || item.unit || 'كجم'
                     });
                 } else {
@@ -944,8 +981,8 @@
         };
 
         const mockProducts = [
-            { id: "1", name: "طماطم بلدي", price: 0, category: "خضروات", unit: "كجم", available: true, image: "https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=400" },
-            { id: "2", name: "خيار", price: 0, category: "خضروات", unit: "كجم", available: true, image: "https://images.unsplash.com/photo-1449300079323-02e209d9d3a6?w=400" }
+            { id: "1", name: "طماطم بلدي", price: 0, category: "خضروات", unit: "كجم", state: "متاح", available: true, image: "https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=400" },
+            { id: "2", name: "خيار", price: 0, category: "خضروات", unit: "كجم", state: "متاح", available: true, image: "https://images.unsplash.com/photo-1449300079323-02e209d9d3a6?w=400" }
         ];
 
         let state = {
@@ -1203,14 +1240,20 @@
                     }
 
                     if (data.products && Array.isArray(data.products)) {
-                        state.products = data.products.filter(p => p.available !== false);
+                        const normalizedProducts = data.products.map(p => ({
+                            ...p,
+                            image: normalizeProductImageUrl(p.image)
+                        }));
+                        state.products = normalizedProducts.filter(p => isProductAvailable(p));
 
                         const previousCartCount = state.cart.length;
                         const removedItems = [];
                         const priceChangedItems = [];
 
                         state.cart = state.cart.reduce((acc, cartItem) => {
-                            const freshProduct = state.products.find(p => String(p.id) === String(cartItem.id));
+                            const freshProduct = state.products.find(
+                                p => String(p.id).trim() === String(cartItem.id).trim() && isProductAvailable(p)
+                            );
                             if (!freshProduct) {
                                 removedItems.push(cartItem.name);
                                 return acc;
@@ -1218,7 +1261,7 @@
 
                             const freshPrice = Number(freshProduct.price) || 0;
                             const freshName = freshProduct.name || cartItem.name;
-                            const freshImage = freshProduct.image || cartItem.image;
+                            const freshImage = normalizeProductImageUrl(freshProduct.image || cartItem.image);
                             const freshUnit = freshProduct.unit || cartItem.unit || 'كجم';
 
                             if (Number(cartItem.price) !== freshPrice) {
@@ -1435,7 +1478,7 @@
             const countLabel = document.getElementById('productCount');
             const l = i18n[state.lang];
             if (!grid) return;
-            const availableOnly = list.filter(p => p.available !== false);
+            const availableOnly = list.filter(p => isProductAvailable(p));
             const filtered = state.selectedCategory === 'all' ? availableOnly : availableOnly.filter(p => p.category === state.selectedCategory);
             if (countLabel) countLabel.textContent = `(${filtered.length} ${state.lang === 'ar' ? 'منتج' : 'items'})`;
             if (filtered.length === 0) {
@@ -1443,8 +1486,8 @@
                 return;
             }
             grid.innerHTML = filtered.map(p => {
-                let imgSrc = (p.image && p.image.length > 5) ? p.image : 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=400';
-                const cartItem = state.cart.find(item => String(item.id) === String(p.id));
+                let imgSrc = normalizeProductImageUrl(p.image);
+                const cartItem = state.cart.find(item => String(item.id).trim() === String(p.id).trim());
                 const itemQty = cartItem ? cartItem.qty : 0;
                 let actionButtonHtml = itemQty > 0 ? `
                     <div class="flex items-center justify-between bg-gray-100 p-1 rounded-xl border border-gray-200">
@@ -1458,7 +1501,7 @@
                 <div class="bg-white p-3 rounded-2xl shadow-sm border border-gray-100 flex flex-col justify-between">
                     <div>
                         <div class="relative w-full h-28 mb-2 rounded-xl overflow-hidden bg-gray-50">
-                            <img src="${imgSrc}" onerror="this.src='https://images.unsplash.com/photo-1540420773420-3366772f4999?w=400'" class="w-full h-full object-cover">
+                            <img src="${imgSrc}" onerror="this.src='${FALLBACK_PRODUCT_IMAGE}'" class="w-full h-full object-cover">
                             <span class="absolute top-1.5 right-1.5 bg-amazon-navy/80 text-white text-[9px] px-2 py-0.5 rounded-full font-semibold">${p.category || ''}</span>
                         </div>
                         <h4 class="font-bold text-gray-800 text-xs line-clamp-1 mb-0.5">${p.name}</h4>
@@ -1492,18 +1535,18 @@
         function scrollToProducts() { document.getElementById('productsSection').scrollIntoView({ behavior: 'smooth' }); }
 
         function addToCart(prodId) {
-            const prod = state.products.find(p => String(p.id) === String(prodId));
+            const prod = state.products.find(p => String(p.id).trim() === String(prodId).trim() && isProductAvailable(p));
             if (!prod) return;
-            const existing = state.cart.find(item => String(item.id) === String(prodId));
+            const existing = state.cart.find(item => String(item.id).trim() === String(prodId).trim());
             if (existing) existing.qty += 1;
-            else state.cart.push({ id: prod.id, name: prod.name, price: prod.price, image: prod.image, unit: prod.unit, qty: 1 });
+            else state.cart.push({ id: prod.id, name: prod.name, price: Number(prod.price) || 0, image: normalizeProductImageUrl(prod.image), unit: prod.unit, qty: 1 });
             saveCart();
             renderProducts(state.products);
             updateCartUI();
         }
 
         function updateQty(prodId, delta) {
-            const index = state.cart.findIndex(item => String(item.id) === String(prodId));
+            const index = state.cart.findIndex(item => String(item.id).trim() === String(prodId).trim());
             if (index !== -1) {
                 state.cart[index].qty += delta;
                 if (state.cart[index].qty <= 0) state.cart.splice(index, 1);
@@ -1539,7 +1582,7 @@
             cartItemsContainer.innerHTML = state.cart.map(item => `
                 <div class="flex items-center justify-between p-2.5 bg-gray-50 rounded-xl border border-gray-100">
                     <div class="flex items-center gap-2.5">
-                        <img src="${item.image || 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=400'}" class="w-12 h-12 object-cover rounded-lg">
+                        <img src="${normalizeProductImageUrl(item.image)}" onerror="this.src='${FALLBACK_PRODUCT_IMAGE}'" class="w-12 h-12 object-cover rounded-lg">
                         <div>
                             <h4 class="font-bold text-xs text-gray-800">${item.name}</h4>
                             <div class="text-[10px] text-gray-500">${item.price} ${l.egp} × ${item.qty}</div>
