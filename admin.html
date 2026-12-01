@@ -1,1845 +1,1380 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
-    <link rel="manifest" href="./manifest.json">
-    <link rel="icon" href="data:,">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <meta name="mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="apple-mobile-web-app-title" content="Miro MarkEt">
-    <meta name="screen-orientation" content="portrait">
-    <meta name="x5-orientation" content="portrait">
-    
-    <title>Miro MarkEt | ميرو ماركت</title>
+    <link rel="icon" href="data:,">
+    <title>إدارة Miro MarkEt | لوحة المشغل</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;600;700;800&display=swap" rel="stylesheet">
-    
-    <!-- إضافة مكتبة Tesseract.js لقراءة النصوص من صور الإيصالات (OCR) -->
-    <script src="https://unpkg.com/tesseract.js@v5.0.5/dist/tesseract.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+    <link rel="manifest" href="admin-manifest.json">
 
-<script>
-  // منع أي reload غير مقصود وإلغاء دوران التطبيق مع الجيروسكوب
-  window.__allowExplicitReload = false;
-  (function lockPortraitAndGuardGyroscope() {
-    try {
-      if (screen && screen.orientation && typeof screen.orientation.lock === 'function') {
-        screen.orientation.lock('portrait').catch(function() {});
-      }
-    } catch (_) {}
+    <!-- OneSignal Web SDK لإستقبال الإشعارات الفورية للمشغل -->
+    <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
+    <script>
+      const ADMIN_ONESIGNAL_ID = "admin_miro";
 
-    var nativeReload = window.location.reload.bind(window.location);
-    try {
-      window.location.reload = function() {
-        if (window.__allowExplicitReload) {
-          return nativeReload();
-        }
-        if (typeof fetchDataFromSheets === "function") {
-          fetchDataFromSheets(true);
-        }
-      };
-    } catch (e) {}
-
-    var blockGyroEvent = function(e) {
-      if (e && typeof e.stopImmediatePropagation === 'function') {
-        e.stopImmediatePropagation();
-      }
-    };
-
-    window.addEventListener("orientationchange", blockGyroEvent, { capture: true, passive: false });
-    window.addEventListener("deviceorientation", blockGyroEvent, { capture: true, passive: false });
-    window.addEventListener("deviceorientationabsolute", blockGyroEvent, { capture: true, passive: false });
-  })();
-
-  function isAndroidNativeBridgeAvailable() {
-    return Boolean(window.AndroidBridge && typeof window.AndroidBridge.loginOneSignal === 'function');
-  }
-
-  function normalizeComparablePhone(val) {
-    let digits = String(val || '')
-      .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
-      .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵٦٧٨٩'.indexOf(d))
-      .replace(/\D/g, '');
-    if (digits.startsWith('20') && digits.length >= 12) {
-      digits = digits.slice(2);
-    }
-    if (digits.length === 10 && digits.startsWith('1')) {
-      digits = '0' + digits;
-    }
-    return digits;
-  }
-
-  let __oneSignalQueue = Promise.resolve();
-  let __lastBoundOneSignalPhone = null;
-  let __lastTaggedOneSignalPhone = null;
-
-  function enqueueOneSignalTask(taskFn) {
-    __oneSignalQueue = __oneSignalQueue
-      .then(() => taskFn())
-      .catch(() => {});
-    return __oneSignalQueue;
-  }
-
-  async function ensurePushOptedIn(OneSignal) {
-    try {
-      if (!OneSignal || !OneSignal.User || !OneSignal.User.PushSubscription) return;
-      if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-        if (!OneSignal.User.PushSubscription.optedIn && typeof OneSignal.User.PushSubscription.optIn === 'function') {
-          await OneSignal.User.PushSubscription.optIn();
-        }
-      }
-    } catch (_) {}
-  }
-
-  async function bindCustomerOneSignalUser(OneSignal, rawPhone) {
-    return enqueueOneSignalTask(async () => {
-      const cleanPhone = normalizeComparablePhone(rawPhone);
-      if (!cleanPhone) return;
-
-      if (isAndroidNativeBridgeAvailable()) {
+      function dispatchAdminPushEvent(title, body, launchURL) {
         try {
-          window.AndroidBridge.loginOneSignal(cleanPhone);
-          __lastBoundOneSignalPhone = cleanPhone;
-          __lastTaggedOneSignalPhone = cleanPhone;
-        } catch (_) {}
-        return;
+          if (typeof window.handleIncomingAdminNotification === "function") {
+            window.handleIncomingAdminNotification(
+              title || "إشعار جديد",
+              body || "",
+              { launchURL: launchURL || "", syncData: true, showToast: true, showNative: true }
+            );
+            return;
+          }
+        } catch (err) {}
+
+        window.__pendingAdminPushEvents = window.__pendingAdminPushEvents || [];
+        window.__pendingAdminPushEvents.push({
+          title: title || "إشعار جديد",
+          body: body || "",
+          launchURL: launchURL || ""
+        });
       }
 
-      if (!OneSignal || !OneSignal.User) return;
-
-      try {
-        await ensurePushOptedIn(OneSignal);
-
-        const currentExtId = OneSignal.User.externalId ? String(OneSignal.User.externalId).trim() : '';
-        if (__lastBoundOneSignalPhone !== cleanPhone || currentExtId !== cleanPhone) {
-          if (currentExtId && currentExtId !== cleanPhone && typeof OneSignal.logout === 'function') {
+      async function bindAdminOneSignalUser(OneSignal) {
+        try {
+          var currentExternalId = OneSignal.User && OneSignal.User.externalId;
+          if (currentExternalId && currentExternalId !== ADMIN_ONESIGNAL_ID) {
+            await OneSignal.logout();
+          }
+          if (currentExternalId !== ADMIN_ONESIGNAL_ID) {
+            await OneSignal.login(ADMIN_ONESIGNAL_ID);
+          }
+          if (OneSignal.User && typeof OneSignal.User.addTag === "function") {
+            await OneSignal.User.addTag("role", "admin");
+          }
+        } catch (err) {
+          var errMsg = String((err && err.message) || err || "");
+          if (errMsg.includes("409") || errMsg.toLowerCase().includes("conflict")) {
             try {
               await OneSignal.logout();
-              await new Promise(resolve => setTimeout(resolve, 900));
-            } catch (_) {}
+              await OneSignal.login(ADMIN_ONESIGNAL_ID);
+              if (OneSignal.User && typeof OneSignal.User.addTag === "function") {
+                await OneSignal.User.addTag("role", "admin");
+              }
+            } catch (retryErr) {
+              console.warn("OneSignal admin relogin retry note:", retryErr);
+            }
+          } else {
+            console.warn("OneSignal admin login note:", err);
           }
-
-          await OneSignal.login(cleanPhone);
-          __lastBoundOneSignalPhone = cleanPhone;
-          __lastTaggedOneSignalPhone = null;
-          await new Promise(resolve => setTimeout(resolve, 700));
         }
-
-        if (__lastTaggedOneSignalPhone !== cleanPhone && typeof OneSignal.User.addTag === 'function') {
-          await OneSignal.User.addTag("user_phone", cleanPhone);
-          __lastTaggedOneSignalPhone = cleanPhone;
-          await new Promise(resolve => setTimeout(resolve, 400));
-        }
-
-        await ensurePushOptedIn(OneSignal);
-      } catch (err) {
-        console.warn("[OneSignal Bind Error]", err);
-      }
-    });
-  }
-
-  function logoutOneSignalUser() {
-    __lastBoundOneSignalPhone = null;
-    __lastTaggedOneSignalPhone = null;
-    return enqueueOneSignalTask(async () => {
-      if (window.AndroidBridge && typeof window.AndroidBridge.logoutOneSignal === 'function') {
-        try {
-          window.AndroidBridge.logoutOneSignal();
-        } catch (_) {}
-        return;
       }
 
       window.OneSignalDeferred = window.OneSignalDeferred || [];
-      await new Promise((resolve) => {
-        OneSignalDeferred.push(async function(OneSignal) {
-          try {
-            if (OneSignal && typeof OneSignal.logout === 'function') {
-              await OneSignal.logout();
-              await new Promise(r => setTimeout(r, 500));
-            }
-          } catch (_) {}
-          resolve();
-        });
-      });
-    });
-  }
-</script>
-
-<script>
-  if (!isAndroidNativeBridgeAvailable()) {
-    var osScript = document.createElement('script');
-    osScript.src = "https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js";
-    osScript.defer = true;
-    document.head.appendChild(osScript);
-  }
-</script>
-<script>
-  if (!isAndroidNativeBridgeAvailable()) {
-    window.OneSignalDeferred = window.OneSignalDeferred || [];
-    window.OneSignalDeferred.push(async function(OneSignal) {
-      try {
-        const currentHost = window.location.hostname;
-        const isAllowedOrigin = currentHost.includes('minaibrahem.github.io') || currentHost.includes('localhost') || currentHost.includes('127.0.0.1') || currentHost.includes('googusercontent.com') || currentHost.includes('scf.usercontent.goog');
-
-        if (!isAllowedOrigin) {
-          console.warn("OneSignal initialized outside permitted production domain.");
-        }
-
-        await OneSignal.init({
-          appId: "8075561a-0c1e-4c91-923a-a0afab42831c",
-          allowLocalhostAsSecureOrigin: true
-        });
-
-        await ensurePushOptedIn(OneSignal);
-
+      window.OneSignalDeferred.push(async function(OneSignal) {
         try {
-          if (typeof Notification !== "undefined" && Notification.permission === "default") {
-            await OneSignal.Slidedown.promptPush();
+          var host = window.location.hostname || "";
+          var isAllowedOrigin = host.endsWith("minaibrahem.github.io") || host === "localhost" || host === "127.0.0.1";
+          if (!isAllowedOrigin) return;
+
+          await OneSignal.init({
+            appId: "8075561a-0c1e-4c91-923a-a0afab42831c",
+            allowLocalhostAsSecureOrigin: true
+          });
+
+          await bindAdminOneSignalUser(OneSignal);
+
+          if (OneSignal.Notifications && OneSignal.Notifications.permission !== "granted") {
+            try {
+              await OneSignal.Notifications.requestPermission();
+            } catch (permErr) {
+              console.warn("Permission request note:", permErr);
+            }
           }
-        } catch(err) {
-          console.log("Slidedown error:", err);
-        }
 
-        let savedUser = localStorage.getItem('miro_user');
-        if (savedUser) {
-          try {
-            let uData = JSON.parse(savedUser);
-            if (uData && uData.phone) {
-              await bindCustomerOneSignalUser(OneSignal, uData.phone);
-            }
-          } catch(e) {}
-        }
-
-        OneSignal.Notifications.addEventListener('foregroundWillDisplay', function(event) {
-            try {
-                var notifData = event && event.notification ? event.notification : null;
-                if (notifData) {
-                    var title = notifData.title || "إشعار جديد";
-                    var body = notifData.body || "";
-                    if (typeof addNotificationToCenter === 'function') {
-                        addNotificationToCenter(title, body);
-                    }
-                }
-            } catch (_) {}
-        });
-
-        OneSignal.Notifications.addEventListener('click', function(event) {
-            try {
-                const notifData = event && event.notification ? event.notification : null;
-                if (notifData && typeof addNotificationToCenter === 'function') {
-                    addNotificationToCenter(notifData.title || "إشعار جديد", notifData.body || "");
-                }
-                if (event && typeof event.preventDefault === 'function') {
-                    event.preventDefault();
-                }
-                const targetUrl = (notifData && notifData.launchURL) ? notifData.launchURL : window.location.href;
-                if (targetUrl && targetUrl !== window.location.href) {
-                    window.location.assign(targetUrl);
-                }
-            } catch(e) {}
-        });
-
-      } catch (sdkErr) {}
-    });
-  }
-
-  if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.addEventListener('message', function(event) {
-          try {
-              if (event.data && event.data.type === 'NEW_NOTIFICATION_RECEIVED') {
-                  if (typeof addNotificationToCenter === 'function') {
-                      addNotificationToCenter(event.data.title || "إشعار جديد", event.data.body || "");
-                  }
+          OneSignal.Notifications.addEventListener('foregroundWillDisplay', function(event) {
+              var n = event && event.notification;
+              if (n) {
+                  dispatchAdminPushEvent(
+                      n.title || "إشعار جديد",
+                      n.body || "",
+                      n.launchURL || ""
+                  );
               }
-          } catch (_) {}
-      });
-  }
-</script>
+          });
 
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    colors: {
-                        amazon: {
-                            navy: '#131921',
-                            lightNavy: '#232f3e',
-                            yellow: '#febd69',
-                            orange: '#f3a847',
-                            button: '#ffd814',
-                            buttonHover: '#f7ca00',
-                            green: '#008542'
-                        }
-                    },
-                    fontFamily: {
-                        cairo: ['Cairo', 'sans-serif']
-                    }
-                }
-            }
-        }
+          OneSignal.Notifications.addEventListener('click', function(event) {
+              try {
+                  var n = event && event.notification;
+                  if (n) {
+                      dispatchAdminPushEvent(
+                          n.title || "إشعار جديد",
+                          n.body || "",
+                          n.launchURL || ""
+                      );
+                  }
+                  if (event && typeof event.preventDefault === "function") {
+                      event.preventDefault();
+                  }
+                  var targetUrl = (n && n.launchURL)
+                      ? n.launchURL
+                      : window.location.href;
+                  if (targetUrl && targetUrl !== window.location.href) {
+                      window.location.assign(targetUrl);
+                  }
+              } catch (clickErr) {}
+          });
+        } catch (e) { console.log("OneSignal Admin Error:", e); }
+      });
+
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.addEventListener("message", function(event) {
+          var data = event && event.data;
+          if (!data || typeof data !== "object") return;
+
+          if (data.type === "NEW_NOTIFICATION_RECEIVED") {
+            dispatchAdminPushEvent(
+              data.title || "إشعار جديد",
+              data.body || "",
+              data.launchURL || data.url || ""
+            );
+          } else if (data.notification && (data.notification.title || data.notification.body)) {
+            dispatchAdminPushEvent(
+              data.notification.title || "إشعار جديد",
+              data.notification.body || "",
+              data.notification.launchURL || ""
+            );
+          }
+        });
+      }
     </script>
-   <style>
-        html, body {
-            background-color: #ffffff !important;
-            margin: 0;
-            padding: 0;
-            font-family: 'Cairo', sans-serif;
-            -webkit-tap-highlight-color: transparent;
-            user-select: none;
-            transform: none !important;
-            rotate: none !important;
-        }
-        #app {
-            transform: none !important;
-            rotate: none !important;
-        }
-        header.bg-amazon-navy {
-            padding-top: 24px !important;
-        }
+
+    <style>
+        body { font-family: 'Cairo', sans-serif; background-color: #f3f4f6; -webkit-tap-highlight-color: transparent; }
         .hide-scrollbar::-webkit-scrollbar { display: none; }
-        .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-        @keyframes spin {
-            0% { transform: rotate(0deg); }
-            100% { transform: rotate(360deg); }
-        }
     </style>
 </head>
-<body class="bg-gray-100 text-gray-900 pb-20 select-none">
+<body class="pb-24 text-gray-900 select-none overflow-hidden">
 
-    <!-- نافذة التنبيه الواضحة (Toast) -->
-    <div id="customToast" class="fixed top-5 left-1/2 -translate-x-1/2 z-[9999] transition-all duration-300 opacity-0 pointer-events-none transform -translate-y-4">
-        <div class="bg-gray-900 text-white px-6 py-4 rounded-2xl shadow-2xl flex items-center gap-3 border-2 border-amazon-yellow min-w-[300px]">
-            <i id="toastIcon" class="fa-solid fa-circle-check text-amazon-yellow text-xl"></i>
-            <span id="toastMessage" class="text-xs font-bold font-cairo leading-relaxed"></span>
+    <!-- شاشة قفل الدخول بكلمة المرور والبصمة -->
+    <div id="admin-lock-screen" class="fixed inset-0 z-[10000] bg-[#131921] text-white flex items-center justify-center p-4">
+        <div class="w-full max-w-sm bg-[#1e2733] border border-gray-700 rounded-3xl p-6 shadow-2xl space-y-5 text-center">
+            <div class="w-16 h-16 rounded-2xl bg-amber-400/15 border border-amber-400/40 text-amber-400 flex items-center justify-center mx-auto text-3xl shadow-inner">
+                <i class="fa-solid fa-shield-halved"></i>
+            </div>
+
+            <div>
+                <h2 class="font-black text-lg text-amber-400">قفل لوحة المشغل</h2>
+                <p class="text-xs text-gray-300 mt-1">أدخل كلمة المرور أو استخدم البصمة للوصول إلى Miro MarkEt</p>
+            </div>
+
+            <form id="pinLoginForm" onsubmit="handlePinLogin(event)" class="space-y-3 text-right">
+                <label class="block text-[11px] font-bold text-gray-300">كلمة المرور</label>
+                <div class="relative">
+                    <input
+                        type="password"
+                        id="adminPinInput"
+                        autocomplete="current-password"
+                        placeholder="أدخل كلمة المرور..."
+                        class="w-full bg-[#131921] text-white border border-gray-600 focus:border-amber-400 focus:outline-none rounded-xl px-4 py-3 pl-11 text-sm font-bold"
+                    >
+                    <button
+                        type="button"
+                        onclick="togglePinVisibility()"
+                        aria-label="إظهار أو إخفاء كلمة المرور"
+                        class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-amber-400 transition"
+                    >
+                        <i id="pinEyeIcon" class="fa-solid fa-eye"></i>
+                    </button>
+                </div>
+                <p id="lockErrorMsg" class="text-[11px] font-bold text-red-400 min-h-[16px]"></p>
+
+                <button
+                    type="submit"
+                    class="w-full bg-amber-400 hover:bg-amber-300 text-gray-950 font-black py-3 rounded-xl shadow-lg text-sm transition active:scale-95 flex items-center justify-center gap-2"
+                >
+                    <i class="fa-solid fa-right-to-bracket"></i> دخول بكلمة المرور
+                </button>
+            </form>
+
+            <!-- زر الدخول بالبصمة -->
+            <div id="biometricAuthSection" class="pt-2 border-t border-gray-700/80 space-y-2">
+                <button
+                    type="button"
+                    id="btnBiometricLogin"
+                    onclick="handleBiometricLogin()"
+                    class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold py-3 rounded-xl shadow-lg text-sm transition active:scale-95 flex items-center justify-center gap-2"
+                >
+                    <i class="fa-solid fa-fingerprint text-lg"></i> دخول بالبصمة
+                </button>
+                <p id="biometricHintText" class="text-[11px] text-gray-400 leading-relaxed"></p>
+            </div>
         </div>
     </div>
 
-    <!-- نافذة رفع وفحص إيصال التحويل بالذكاء الاصطناعي -->
-    <div id="uploadReceiptModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
-        <div class="bg-white rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl text-center relative">
-            <button onclick="closeUploadModal()" class="absolute top-3 left-3 text-gray-400 hover:text-gray-600"><i class="fa-solid fa-xmark text-lg"></i></button>
-            
-            <div class="w-12 h-12 bg-purple-100 text-purple-700 rounded-full flex items-center justify-center mx-auto text-xl">
-                <i class="fa-solid fa-receipt"></i>
+    <!-- Toast Notification -->
+    <div id="adminToast" class="fixed top-4 left-1/2 -translate-x-1/2 z-[10001] transition-all duration-300 opacity-0 pointer-events-none transform -translate-y-4">
+        <div class="bg-gray-900 text-white px-5 py-3.5 rounded-2xl shadow-2xl flex items-center gap-3 border-2 border-amber-400 min-w-[290px]">
+            <i id="toastIcon" class="fa-solid fa-bell text-amber-400 text-lg"></i>
+            <span id="toastText" class="text-xs font-bold leading-relaxed"></span>
+        </div>
+    </div>
+
+    <!-- Header -->
+    <header class="bg-[#131921] text-white sticky top-0 z-40 shadow-md pt-4 pb-3 px-4">
+        <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+                <i class="fa-solid fa-shield-halved text-amber-400 text-xl"></i>
+                <div>
+                    <h1 class="font-black text-base tracking-wide text-amber-400">Miro MarkEt <span class="text-white text-xs bg-emerald-600 px-2 py-0.5 rounded-md mr-1">المشغل</span></h1>
+                    <p id="storeStatusBadge" class="text-[11px] text-emerald-400 font-bold mt-0.5">● المتجر مفتوح ويستقبل الطلبات</p>
+                </div>
             </div>
-            
-            <h3 class="font-bold text-sm text-gray-800">فحص وتأكيد إيصال إنستاباي</h3>
-            <p id="ocrStatusText" class="text-xs text-gray-600 leading-relaxed">يرجى رفع صورة (Screenshot) إيصال التحويل لنتحقق من المبلغ تلقائياً.</p>
-            
-            <div class="space-y-3 pt-2">
-                <input type="file" id="receiptFileInput" accept="image/*" class="w-full text-xs text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-purple-50 file:text-purple-700 hover:file:bg-purple-100">
-                
-                <button id="btnVerifyReceipt" onclick="processReceiptImage()" class="w-full bg-purple-700 hover:bg-purple-800 text-white font-bold py-2.5 rounded-xl text-xs shadow transition flex items-center justify-center gap-2">
-                    <i class="fa-solid fa-wand-magic-sparkles"></i> فحص الإيصال وتأكيد الطلب
+            <div class="flex items-center gap-2">
+                <button onclick="openNotifDrawer()" class="relative bg-[#232f3e] p-2.5 rounded-xl border border-gray-700">
+                    <i class="fa-solid fa-bell text-amber-400"></i>
+                    <span id="adminNotifBadge" class="hidden absolute -top-1 -right-1 bg-red-600 text-white text-[10px] font-black w-4 h-4 rounded-full flex items-center justify-center">0</span>
+                </button>
+                <button onclick="fetchAdminData()" class="bg-[#232f3e] p-2.5 rounded-xl border border-gray-700 text-emerald-400 active:scale-95 transition">
+                    <i id="refreshIcon" class="fa-solid fa-rotate"></i>
+                </button>
+                <button onclick="lockAdminPanel()" title="قفل اللوحة" class="bg-[#232f3e] p-2.5 rounded-xl border border-gray-700 text-amber-400 active:scale-95 transition">
+                    <i class="fa-solid fa-lock"></i>
                 </button>
             </div>
         </div>
-    </div>
+    </header>
 
-    <div id="customConfirmModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
-        <div class="bg-white rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl text-center">
-            <div class="w-12 h-12 bg-amber-100 text-amber-600 rounded-full flex items-center justify-center mx-auto text-xl">
-                <i class="fa-solid fa-triangle-exclamation"></i>
-            </div>
-            <h3 id="confirmTitle" class="font-bold text-sm text-gray-800">تأكيد الإجراء</h3>
-            <p id="confirmMessage" class="text-xs text-gray-600 leading-relaxed"></p>
-            <div class="flex gap-2 pt-2">
-                <button id="btnConfirmYes" class="w-1/2 bg-red-600 hover:bg-red-700 text-white font-bold py-2 rounded-xl text-xs shadow transition">نعم، إرسال</button>
-                <button onclick="closeConfirmModal()" class="w-1/2 bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold py-2 rounded-xl text-xs transition">إلغاء</button>
-            </div>
-        </div>
-    </div>
+    <!-- Main Content -->
+    <main class="max-w-md mx-auto p-3 space-y-4">
 
-    <!-- نافذة مركز الإشعارات (الجرس) -->
-    <div id="notificationModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
-        <div class="bg-white rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl relative max-h-[80vh] flex flex-col">
-            <div class="flex items-center justify-between border-b pb-3">
-                <h3 class="font-bold text-sm text-gray-800 flex items-center gap-2">
-                    <i class="fa-solid fa-bell text-amazon-orange"></i> مركز الإشعارات
+        <!-- 1. صفحة طلبات الشراء -->
+        <section id="page-orders" class="admin-page space-y-4">
+            <!-- شريط إحصائيات سريع -->
+            <div class="grid grid-cols-3 gap-2 text-center">
+                <div class="bg-white p-2.5 rounded-xl shadow-sm border border-gray-100">
+                    <span class="text-[10px] text-gray-500 block font-bold">طلبات اليوم</span>
+                    <strong id="statTodayCount" class="text-base font-black text-emerald-700">0</strong>
+                </div>
+                <div class="bg-white p-2.5 rounded-xl shadow-sm border border-gray-100">
+                    <span class="text-[10px] text-gray-500 block font-bold">قيد الانتظار</span>
+                    <strong id="statPendingCount" class="text-base font-black text-amber-600">0</strong>
+                </div>
+                <div class="bg-white p-2.5 rounded-xl shadow-sm border border-gray-100">
+                    <span class="text-[10px] text-gray-500 block font-bold">طلبات إلغاء</span>
+                    <strong id="statCancelCount" class="text-base font-black text-red-600">0</strong>
+                </div>
+            </div>
+
+            <!-- قائمة الطلبات: تاريخ اليوم ثم الأيام السابقة التي بها طلبات فقط -->
+            <div id="ordersGroupedContainer" class="space-y-5"></div>
+        </section>
+
+        <!-- 2. صفحة طلبات تسجيل العملاء -->
+        <section id="page-customers" class="admin-page hidden space-y-3">
+            <div class="flex items-center justify-between px-1">
+                <h2 class="font-extrabold text-sm text-gray-800 flex items-center gap-2">
+                    <i class="fa-solid fa-users text-amber-500"></i> طلبات تسجيل العملاء
+                </h2>
+                <span id="customersCountBadge" class="text-xs font-bold text-gray-500"></span>
+            </div>
+            <div id="customersList" class="space-y-3"></div>
+        </section>
+
+        <!-- 3. صفحة المنتجات والأسعار -->
+        <section id="page-products" class="admin-page hidden space-y-3">
+            <div class="bg-white p-3 rounded-2xl shadow-sm border border-gray-100 space-y-2">
+                <h2 class="font-extrabold text-sm text-gray-800 flex items-center gap-2">
+                    <i class="fa-solid fa-boxes-stacked text-emerald-600"></i> إدارة المنتجات المتاحة والأسعار
+                </h2>
+                <input type="text" id="adminProdSearch" oninput="renderProductsAdmin()" placeholder="ابحث باسم المنتج..." class="w-full text-xs p-2.5 bg-gray-50 border rounded-xl focus:outline-none focus:border-emerald-600">
+            </div>
+            <div id="adminProductsList" class="space-y-2.5"></div>
+        </section>
+
+        <!-- 4. صفحة التحكم في عمل الأوردرات والأمان -->
+        <section id="page-control" class="admin-page hidden space-y-4">
+            <div class="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 text-center space-y-4">
+                <div id="storeControlIconBox" class="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto text-3xl">
+                    <i class="fa-solid fa-store"></i>
+                </div>
+                <div>
+                    <h2 class="font-black text-base text-gray-800">حالة استقبال الطلبات في المتجر</h2>
+                    <p id="storeControlDesc" class="text-xs text-gray-500 mt-1">المتجر مفتوح حالياً ويستقبل طلبات العملاء بشكل طبيعي.</p>
+                </div>
+
+                <div class="grid grid-cols-1 gap-3 pt-2">
+                    <button onclick="toggleStoreStatus(true)" id="btnOpenStore" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold py-3.5 rounded-xl shadow flex items-center justify-center gap-2 text-sm transition">
+                        <i class="fa-solid fa-circle-play text-lg"></i> تشغيل الأوردرات (فتح المتجر)
+                    </button>
+
+                    <button onclick="toggleStoreStatus(false)" id="btnCloseStore" class="w-full bg-red-600 hover:bg-red-700 text-white font-extrabold py-3.5 rounded-xl shadow flex items-center justify-center gap-2 text-sm transition">
+                        <i class="fa-solid fa-circle-stop text-lg"></i> إيقاف عمل الأوردرات مؤقتاً
+                    </button>
+                </div>
+                <p class="text-[11px] text-gray-400 bg-gray-50 p-2.5 rounded-xl border">
+                    عند إيقاف الأوردرات، ستظهر للعميل رسالة: <strong class="text-red-600">"غير مسموح بعمل طلبات جديدة الان"</strong> ولن يتمكن من إرسال أي طلب.
+                </p>
+            </div>
+
+            <!-- إعدادات البصمة وقفل اللوحة -->
+            <div class="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 space-y-3">
+                <h3 class="font-extrabold text-sm text-gray-800 flex items-center gap-2">
+                    <i class="fa-solid fa-fingerprint text-emerald-600"></i> أمان الدخول (البصمة والقفل)
                 </h3>
-                <div class="flex items-center gap-2">
-                    <button onclick="markAllNotificationsAsRead()" class="text-[11px] text-emerald-700 font-bold hover:underline">تحديد الكل مقروء</button>
-                    <button onclick="clearAllNotifications()" class="text-[11px] text-red-600 font-bold hover:underline">حذف الكل</button>
-                    <button onclick="closeNotificationModal()" class="text-gray-400 hover:text-gray-600 mr-2">
-                        <i class="fa-solid fa-xmark text-lg"></i>
+                <p id="controlBiometricStatus" class="text-xs text-gray-500"></p>
+                <div class="grid grid-cols-2 gap-2">
+                    <button type="button" onclick="enrollBiometricCredential()" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-extrabold py-2.5 rounded-xl text-xs transition flex items-center justify-center gap-1.5">
+                        <i class="fa-solid fa-fingerprint"></i> تفعيل / تحديث البصمة
+                    </button>
+                    <button type="button" onclick="lockAdminPanel()" class="bg-gray-100 hover:bg-gray-200 text-gray-800 border border-gray-200 font-extrabold py-2.5 rounded-xl text-xs transition flex items-center justify-center gap-1.5">
+                        <i class="fa-solid fa-lock"></i> قفل اللوحة الآن
                     </button>
                 </div>
             </div>
-            <div id="notificationsListContainer" class="space-y-2 overflow-y-auto flex-1 pr-1"></div>
-        </div>
-    </div>
+        </section>
 
-    <div id="loading-screen" style="position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: #ffffff; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 9999; transition: opacity 0.5s ease, visibility 0.5s ease;">
-        <img src="home.png" alt="Miro MarkEt" style="width: 200px; height: 200px; border-radius: 20px; margin-bottom: 20px; object-fit: cover;" onerror="this.src='https://images.unsplash.com/photo-1540420773420-3366772f4999?w=400'">
-        <div style="border: 4px solid #f3f3f3; border-top: 4px solid #008542; border-radius: 50%; width: 100px; height: 100px; animation: spin 1s linear infinite;"></div>
-        <p style="margin-top: 15px; font-family: 'Cairo', sans-serif; color: #333; font-weight: bold; font-size: 14px;">جاري تحميل أحدث الأسعار والمنتجات...</p>
-    </div>
+    </main>
 
-    <div id="app" class="max-w-md mx-auto min-h-screen bg-gray-50 flex flex-col relative shadow-xl">
-        <header class="bg-amazon-navy text-white sticky top-0 z-40 shadow-md">
-            <div class="flex items-center justify-between px-4 py-2 gap-2">
-                <div class="flex items-center gap-2 cursor-pointer" onclick="switchTab('home')">
-                    <span class="text-2xl font-black tracking-wider text-amazon-yellow flex items-center gap-1">
-                        <i class="fa-solid font-bold fa-basket-shopping text-amazon-orange"></i> Miro
-                    </span>
-                    <span class="bg-amazon-orange text-xs text-gray-900 font-bold px-1.5 py-0.5 rounded">MarkEt</span>
-                </div>
-                <div class="flex items-center gap-2">
-                    <button onclick="openNotificationModal()" class="relative bg-amazon-lightNavy hover:bg-gray-700 text-white p-2 rounded-xl border border-gray-700 transition">
-                        <i class="fa-solid fa-bell text-sm text-amazon-yellow"></i>
-                        <span id="notificationBadge" class="absolute -top-1 -right-1 bg-red-600 text-white text-[9px] font-black w-4 h-4 rounded-full flex items-center justify-center border border-white hidden">0</span>
-                    </button>
+    <!-- Bottom Navigation -->
+    <nav class="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white border-t border-gray-200 px-1 py-2 flex justify-around items-center z-40 shadow-lg">
+        <button onclick="switchAdminTab('orders')" id="tab-btn-orders" class="admin-nav flex flex-col items-center w-1/4 text-amber-600 font-extrabold">
+            <i class="fa-solid fa-cart-arrow-down text-lg"></i>
+            <span class="text-[10px] mt-1">طلبات الشراء</span>
+        </button>
+        <button onclick="switchAdminTab('customers')" id="tab-btn-customers" class="admin-nav flex flex-col items-center w-1/4 text-gray-500 font-semibold">
+            <div class="relative">
+                <i class="fa-solid fa-user-check text-lg"></i>
+                <span id="pendingCustDot" class="hidden absolute -top-1 -right-2 w-2.5 h-2.5 bg-red-600 rounded-full border border-white"></span>
+            </div>
+            <span class="text-[10px] mt-1">العملاء</span>
+        </button>
+        <button onclick="switchAdminTab('products')" id="tab-btn-products" class="admin-nav flex flex-col items-center w-1/4 text-gray-500 font-semibold">
+            <i class="fa-solid fa-tags text-lg"></i>
+            <span class="text-[10px] mt-1">المنتجات</span>
+        </button>
+        <button onclick="switchAdminTab('control')" id="tab-btn-control" class="admin-nav flex flex-col items-center w-1/4 text-gray-500 font-semibold">
+            <i class="fa-solid fa-power-off text-lg"></i>
+            <span class="text-[10px] mt-1">التحكم</span>
+        </button>
+    </nav>
+
+    <!-- Notification Modal -->
+    <div id="notifDrawer" class="fixed inset-0 bg-black/60 z-[10002] hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl w-full max-w-md p-4 max-h-[80vh] flex flex-col space-y-3">
+            <div class="flex justify-between items-center border-b pb-2">
+                <h3 class="font-bold text-sm"><i class="fa-solid fa-bell text-amber-500 ml-1"></i> سجل إشعارات المشغل</h3>
+                <div class="flex gap-3">
+                    <button onclick="clearAdminNotifs()" class="text-xs text-red-600 font-bold">مسح الكل</button>
+                    <button onclick="closeNotifDrawer()" class="text-gray-500"><i class="fa-solid fa-xmark text-lg"></i></button>
                 </div>
             </div>
-            <div class="px-4 pb-2">
-                <div class="relative">
-                    <input type="text" id="searchInput" oninput="filterProducts()" placeholder="ابحث عن خضار، فواكه..." class="w-full text-xs text-gray-900 px-3 py-2 pr-8 rounded-lg focus:outline-none focus:ring-2 focus:ring-amazon-orange bg-white shadow-inner">
-                    <i class="fa-solid fa-magnifying-glass absolute left-2.5 top-2.5 text-gray-400 text-xs"></i>
-                </div>
-            </div>
-            <div class="bg-amazon-lightNavy px-4 py-1.5 text-xs text-gray-300 flex items-center justify-between border-t border-gray-700">
-                <div class="flex items-center gap-1.5 truncate">
-                    <i class="fa-solid fa-location-dot text-amazon-orange"></i>
-                    <span id="deliveryHeaderLocation" class="truncate">التوصيل إلى: اختر موقعك</span>
-                </div>
-                <div class="flex items-center gap-2">
-                    <span class="bg-amazon-green/20 text-green-400 text-[10px] px-2 py-0.5 rounded-full font-bold border border-green-500/30 flex items-center gap-1">
-                        <span class="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse"></span>
-                        <span data-i18n="live">مباشر</span>
-                    </span>
-                </div>
-            </div>
-        </header>
-
-        <main class="flex-1 pb-12">
-            <div id="tab-home" class="tab-content space-y-4">
-                <div class="p-3">
-                    <div class="bg-gradient-to-r from-emerald-600 via-green-600 to-teal-700 text-white rounded-2xl p-4 shadow-lg relative overflow-hidden">
-                        <div class="relative z-10">
-                            <span class="bg-yellow-400 text-gray-900 text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider" data-i18n="todayOffers">عروض اليوم</span>
-                            <h2 class="text-lg font-black mt-1" data-i18n="bannerTitle">خضروات وفواكه طازجة 100%</h2>
-                            <p class="text-xs opacity-90 mt-0.5" data-i18n="bannerSub">توصيل سريع حتى باب المنزل بأفضل الأسعار!</p>
-                            <button onclick="scrollToProducts()" class="mt-3 bg-amazon-button hover:bg-amazon-buttonHover text-gray-900 text-xs font-bold px-4 py-1.5 rounded-lg shadow-md transition flex items-center gap-1">
-                                <span data-i18n="shopNow">تسوق الآن</span> <i class="fa-solid fa-arrow-left text-[10px]"></i>
-                            </button>
-                        </div>
-                        <i class="fa-solid fa-apple-whole absolute -left-4 -bottom-4 text-8xl opacity-15 rotate-12"></i>
-                    </div>
-                </div>
-
-                <div class="px-3">
-                    <div class="flex gap-2 overflow-x-auto hide-scrollbar py-1">
-                        <button onclick="filterCategory('all', this)" class="cat-btn bg-amazon-navy text-white text-xs px-4 py-2 rounded-xl whitespace-nowrap font-bold shadow-sm transition" data-i18n="catAll">الكل</button>
-                        <button onclick="filterCategory('فواكه', this)" class="cat-btn bg-white text-gray-700 border border-gray-200 text-xs px-4 py-2 rounded-xl whitespace-nowrap font-semibold shadow-sm transition hover:bg-gray-50" data-i18n="catFruits">🍎 فواكه طازجة</button>
-                        <button onclick="filterCategory('خضروات', this)" class="cat-btn bg-white text-gray-700 border border-gray-200 text-xs px-4 py-2 rounded-xl whitespace-nowrap font-semibold shadow-sm transition hover:bg-gray-50" data-i18n="catVeggies">🥦 خضروات طازجة</button>
-                        <button onclick="filterCategory('ورقيات', this)" class="cat-btn bg-white text-gray-700 border border-gray-200 text-xs px-4 py-2 rounded-xl whitespace-nowrap font-semibold shadow-sm transition hover:bg-gray-50" data-i18n="catHerbs">🥬 ورقيات واعشاب</button>
-                    </div>
-                </div>
-
-                <div class="px-3" id="productsSection">
-                    <div class="flex items-center justify-between mb-3">
-                        <h3 class="font-bold text-gray-800 text-sm flex items-center gap-1.5">
-                            <i class="fa-solid fa-store text-amazon-orange"></i> <span data-i18n="availableProducts">المنتجات المتاحة</span>
-                        </h3>
-                        <span id="productCount" class="text-xs text-gray-500"></span>
-                    </div>
-                    <div id="productsGrid" class="grid grid-cols-2 gap-3"></div>
-                </div>
-            </div>
-
-            <div id="tab-cart" class="tab-content hidden p-3 space-y-4">
-                <div class="bg-white p-4 rounded-2xl shadow-sm border border-gray-100">
-                    <h2 class="text-base font-bold text-gray-800 flex items-center gap-2 mb-3 border-b pb-2">
-                        <i class="fa-solid fa-basket-shopping text-amazon-orange"></i> <span data-i18n="yourCart">سلة التسوق الخاصة بك</span>
-                    </h2>
-                    <div id="cartItems" class="space-y-3"></div>
-                    <div id="cartEmpty" class="text-center py-10 space-y-3">
-                        <i class="fa-solid fa-cart-flatbed text-gray-300 text-5xl"></i>
-                        <p class="text-gray-500 text-sm" data-i18n="emptyCart">سلتك فارغة حالياً</p>
-                        <button onclick="switchTab('home')" class="bg-amazon-navy text-white text-xs px-5 py-2.5 rounded-xl font-bold shadow hover:bg-amazon-lightNavy transition" data-i18n="startShopping">ابدأ التسوق الآن</button>
-                    </div>
-                </div>
-
-                <div id="checkoutSection" class="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 space-y-3 hidden">
-                    <h3 class="font-bold text-sm text-gray-800 border-b pb-2" data-i18n="billAndDelivery">تفاصيل الفاتورة والتوصيل</h3>
-                    <div class="space-y-1.5 text-xs text-gray-600">
-                        <div class="flex justify-between"><span data-i18n="subtotal">إجمالي المنتجات:</span><span id="subtotalPrice" class="font-semibold text-gray-800">0 ج.م</span></div>
-                        <div class="flex justify-between"><span data-i18n="deliveryFee">رسوم التوصيل:</span><span id="deliveryFee" class="font-semibold text-gray-800">0 ج.م</span></div>
-                        <div class="flex justify-between text-sm font-bold text-gray-900 pt-2 border-t"><span data-i18n="total">المبلغ الإجمالي:</span><span id="grandTotalPrice" class="text-emerald-700">0 ج.م</span></div>
-                    </div>
-
-                    <!-- خيارات طريقة الدفع -->
-                    <div class="space-y-2 pt-2 border-t">
-                        <label class="text-xs font-bold text-gray-800 block">طريقة الدفع:</label>
-                        <div class="grid grid-cols-2 gap-2">
-                            <label class="flex items-center gap-2 p-2.5 rounded-xl border border-gray-200 cursor-pointer bg-gray-50 hover:bg-gray-100 text-xs font-semibold">
-                                <input type="radio" name="paymentMethod" value="كاش" checked class="accent-emerald-600">
-                                <span>الدفع عند الاستلام (كاش)</span>
-                            </label>
-                            <label class="flex items-center gap-2 p-2.5 rounded-xl border border-purple-200 cursor-pointer bg-purple-50/50 hover:bg-purple-50 text-xs font-semibold text-purple-900">
-                                <input type="radio" name="paymentMethod" value="InstaPay" class="accent-purple-600">
-                                <span>تحويل InstaPay 💜</span>
-                            </label>
-                        </div>
-                    </div>
-
-                    <!-- زر فتح انستاباي الذكي مع نسخ المبلغ -->
-                    <div id="instapayActionBox" class="hidden space-y-2 pt-1">
-                        <button type="button" onclick="openInstaPaySmart(event)" class="w-full bg-purple-700 hover:bg-purple-800 text-white font-bold py-2.5 rounded-xl text-xs shadow transition flex items-center justify-center gap-2">
-                            <i class="fa-solid fa-mobile-screen-button"></i> انسخ المبلغ وافتح InstaPay
-                        </button>
-                        <p class="text-[10px] text-gray-500 text-center">رقم التحويل للمتجر: <strong class="text-purple-700" dir="ltr">01002669119</strong></p>
-                    </div>
-
-                    <button onclick="submitOrder()" id="btnSubmitOrder" class="w-full bg-amazon-button text-gray-900 font-extrabold text-sm py-3 rounded-xl shadow-md transition flex items-center justify-center gap-2 mt-2">
-                        <i class="fa-solid fa-check-circle text-base"></i> <span data-i18n="confirmOrder">تأكيد وإرسال الطلب</span>
-                    </button>
-                </div>
-            </div>
-
-            <div id="tab-account" class="tab-content hidden p-3 space-y-4">
-                <div class="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 space-y-3">
-                    <div class="flex items-center justify-between border-b pb-3">
-                        <div class="flex items-center gap-3">
-                            <div class="w-12 h-12 bg-amazon-navy text-amazon-yellow font-bold text-lg rounded-full flex items-center justify-center border-2 border-amazon-orange">
-                                <i class="fa-solid fa-user"></i>
-                            </div>
-                            <div>
-                                <h3 id="profileName" class="font-bold text-sm text-gray-800" data-i18n="guest">زائر</h3>
-                                <p id="profilePhone" class="text-xs text-gray-500" data-i18n="notLoggedIn">لم يتم تسجيل الدخول</p>
-                            </div>
-                        </div>
-                        <div id="authBtnGroup" class="flex items-center gap-1.5">
-                            <button onclick="openLoginModal('signin')" id="btnSignIn" class="text-xs bg-amazon-navy text-white px-2.5 py-1.5 rounded-lg font-semibold" data-i18n="signIn">تسجيل الدخول</button>
-                            <button onclick="openLoginModal('signup')" id="btnSignUp" class="text-xs bg-amazon-orange text-gray-900 px-2.5 py-1.5 rounded-lg font-bold" data-i18n="signUp">حساب جديد</button>
-                            <button onclick="handleSignOut()" id="btnSignOut" class="text-xs bg-red-600 text-white px-2.5 py-1.5 rounded-lg font-bold hidden" data-i18n="signOut">تسجيل الخروج</button>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 space-y-3">
-                    <div class="flex items-center justify-between border-b pb-2">
-                        <h3 class="font-bold text-xs text-gray-800 flex items-center gap-2">
-                            <i class="fa-solid fa-box-archive text-amazon-orange"></i> طلباتي السابقة
-                        </h3>
-                        <button onclick="fetchDataFromSheets()" class="text-[11px] text-emerald-700 font-bold flex items-center gap-1 hover:underline">
-                            <i class="fa-solid fa-rotate"></i> تحديث الحالات
-                        </button>
-                    </div>
-                    <div id="ordersHistoryContainer" class="space-y-2 max-h-60 overflow-y-auto text-xs">
-                        <p class="text-gray-400 text-center py-2">لا توجد طلبات سابقة حتى الآن</p>
-                    </div>
-                </div>
-            </div>
-
-            <div id="tab-settings" class="tab-content hidden p-3 space-y-4">
-                <div class="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 space-y-4">
-                    <h2 class="text-base font-bold text-gray-800 border-b pb-2 flex items-center gap-2">
-                        <i class="fa-solid fa-sliders text-amazon-orange"></i> <span data-i18n="appSettings">إعدادات التطبيق</span>
-                    </h2>
-                    <div class="flex items-center justify-between p-2.5 bg-gray-50 rounded-xl">
-                        <div class="text-xs"><span class="font-bold block text-gray-800" data-i18n="appLang">لغة التطبيق / Language</span></div>
-                        <select id="langSelect" onchange="changeLanguage(this.value)" class="text-xs border p-1.5 rounded-lg bg-white font-semibold">
-                            <option value="ar">العربية (Arabic)</option>
-                            <option value="en">English</option>
-                        </select>
-                    </div>
-                    <div class="p-3 bg-gray-50 rounded-xl border border-gray-100 space-y-2">
-                        <span class="text-xs font-bold block text-gray-800 flex items-center gap-1.5">
-                            <i class="fa-solid fa-headset text-emerald-600"></i> رقم التواصل والدعم الفني:
-                        </span>
-                        <a href="https://wa.me/201002669119" target="_blank" class="flex items-center justify-between p-2.5 bg-emerald-50 text-emerald-800 rounded-lg border border-emerald-200 text-xs font-bold transition hover:bg-emerald-100">
-                            <span class="flex items-center gap-2"><i class="fa-brands fa-whatsapp text-base text-emerald-600"></i><span dir="ltr">01002669119</span></span>
-                            <span class="text-[10px] bg-emerald-600 text-white px-2 py-0.5 rounded">مراسلة فورية</span>
-                        </a>
-                    </div>
-                </div>
-            </div>
-        </main>
-
-        <nav class="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white border-t border-gray-200 px-2 py-1.5 flex justify-around items-center z-40 shadow-lg">
-            <button onclick="switchTab('home')" id="nav-home" class="nav-btn flex flex-col items-center justify-center w-1/4 py-1 text-amazon-orange font-bold">
-                <i class="fa-solid fa-house text-lg"></i><span class="text-[10px] mt-0.5" data-i18n="navHome">الرئيسية</span>
-            </button>
-            <button onclick="switchTab('cart')" id="nav-cart" class="nav-btn flex flex-col items-center justify-center w-1/4 py-1 text-gray-500">
-                <div class="relative"><i class="fa-solid fa-cart-shopping text-lg"></i><span id="cartBadge" class="absolute -top-1.5 -right-2.5 bg-amazon-orange text-gray-900 text-[9px] font-black w-4 h-4 rounded-full flex items-center justify-center border border-white">0</span></div>
-                <span class="text-[10px] mt-0.5" data-i18n="navCart">السلة</span>
-            </button>
-            <button onclick="switchTab('account')" id="nav-account" class="nav-btn flex flex-col items-center justify-center w-1/4 py-1 text-gray-500">
-                <i class="fa-solid fa-user text-lg"></i><span class="text-[10px] mt-0.5" data-i18n="navAccount">حسابي</span>
-            </button>
-            <button onclick="switchTab('settings')" id="nav-settings" class="nav-btn flex flex-col items-center justify-center w-1/4 py-1 text-gray-500">
-                <i class="fa-solid fa-gear text-lg"></i><span class="text-[10px] mt-0.5" data-i18n="navSettings">الإعدادات</span>
-            </button>
-        </nav>
-
-        <div id="loginModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
-            <div class="bg-white rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl relative">
-                <button onclick="closeLoginModal()" class="absolute top-3 left-3 text-gray-400 hover:text-gray-600"><i class="fa-solid fa-xmark text-lg"></i></button>
-                <div class="flex border-b text-xs font-bold mb-2">
-                    <button id="modalTabSignIn" onclick="setAuthMode('signin')" class="w-1/2 pb-2 border-b-2 border-amazon-orange text-amazon-navy" data-i18n="signIn">تسجيل الدخول</button>
-                    <button id="modalTabSignUp" onclick="setAuthMode('signup')" class="w-1/2 pb-2 text-gray-400 border-b-2 border-transparent" data-i18n="signUp">حساب جديد</button>
-                </div>
-                
-                <div id="authFieldsStep1" class="space-y-3 text-xs">
-                    <input type="tel" id="authPhone" placeholder="رقم الجوال" class="w-full p-2.5 border rounded-xl bg-gray-50">
-                    <input type="password" id="authPass" placeholder="كلمة المرور" class="w-full p-2.5 border rounded-xl bg-gray-50">
-                    <div id="forgotPassContainer" class="text-left px-1">
-                        <a href="#" onclick="openForgotPasswordWhatsApp(event)" class="text-[11px] text-emerald-700 font-bold hover:underline inline-flex items-center gap-1">
-                            <i class="fa-solid fa-key text-amazon-orange text-[10px]"></i> نسيت كلمة المرور؟
-                        </a>
-                    </div>
-                    <div id="signupOnlyFields" class="space-y-3 hidden">
-                        <input type="text" id="authName" placeholder="الاسم الكامل" class="w-full p-2.5 border rounded-xl bg-gray-50">
-                        <input type="email" id="authEmail" placeholder="البريد الإلكتروني (مثال: name@gmail.com)" class="w-full p-2.5 border rounded-xl bg-gray-50">
-                        <input type="text" id="authAddress" placeholder="العنوان التفصيلي" class="w-full p-2.5 border rounded-xl bg-gray-50">
-                    </div>
-                    <button onclick="handleAuthSubmit()" id="btnAuthSubmitStep1" class="w-full bg-amazon-button text-gray-900 font-bold py-2.5 rounded-xl shadow" data-i18n="saveAndContinue">حفظ ومتابعة</button>
-                </div>
-
-                <div id="authFieldsStep2" class="space-y-3 text-xs hidden text-center">
-                    <div class="bg-amber-50 p-4 rounded-2xl border border-amber-200 space-y-3">
-                        <i class="fa-brands fa-whatsapp text-emerald-600 text-4xl animate-bounce"></i>
-                        <h4 class="font-bold text-gray-800 text-sm">طلب التفعيل قيد المراجعة</h4>
-                        <p class="text-xs text-gray-600 leading-relaxed">تم إرسال طلب التفعيل بنجاح. يرجى الضغط على الزر بالأسفل لإرسال رسالة التفعيل إلى إدارة المتجر عبر الواتساب لتأكيد رقمك (ويتم التحقق تلقائياً أيضاً).</p>
-                        <a id="btnSendWhatsappMsg" href="#" target="_blank" class="inline-flex items-center justify-center gap-2 w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl shadow text-xs transition">
-                            <i class="fa-brands fa-whatsapp text-base"></i> إرسال طلب التفعيل عبر الواتساب
-                        </a>
-                    </div>
-                    <div class="pt-2 space-y-2">
-                        <button onclick="checkAdminApprovalStatus()" id="btnCheckApproval" class="w-full bg-amazon-navy text-amazon-yellow font-bold py-2.5 rounded-xl shadow hover:bg-amazon-lightNavy transition flex items-center justify-center gap-2">
-                            <i class="fa-solid fa-rotate-right"></i> تحديث حالة التفعيل
-                        </button>
-                        <p id="approvalStatusMsg" class="text-[11px] font-bold text-gray-500"></p>
-                    </div>
-                </div>
-            </div>
+            <div id="adminNotifList" class="overflow-y-auto space-y-2 flex-1 text-xs"></div>
         </div>
     </div>
 
     <script>
-        const INSTAPAY_PHONE = "01002669119";
+        const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkngo3NbA-grpxsb04CXKIVl7Yj868a3_53ONBf2GupIdvKUqo3vbM6FMO4kv92wWd/exec/exec";
 
-        function parseStoreOpenValue(val) {
-            if (typeof val === 'undefined' || val === null) return true;
-            if (val === false) return false;
-            const norm = String(val).trim().toLowerCase();
-            if (norm === 'false' || norm === '0' || norm === 'no' || norm === 'closed' || norm === 'مغلق' || norm === 'متوقف') {
-                return false;
+        const ADMIN_ACCESS_PIN = "mina1234";
+        const BIOMETRIC_CRED_KEY = "miro_admin_biometric_cred_id";
+        const SESSION_UNLOCK_KEY = "miro_admin_unlocked_session";
+
+        let isAdminAuthenticated = false;
+        let syncIntervalId = null;
+        let adminAudioCtx = null;
+        let userGestureAudioBound = false;
+
+        let adminState = {
+            orders: [],
+            customers: [],
+            products: [],
+            storeOpen: true,
+            isFirstFetchDone: false,
+            knownOrderIds: new Set(JSON.parse(localStorage.getItem('admin_known_orders') || '[]')),
+            knownCustomerPhones: new Set(JSON.parse(localStorage.getItem('admin_known_custs') || '[]')),
+            knownCancelIds: new Set(JSON.parse(localStorage.getItem('admin_known_cancels') || '[]')),
+            notifications: JSON.parse(localStorage.getItem('admin_notifs') || '[]')
+        };
+
+        function ensureAudioContext(resumeIfSuspended = false) {
+            try {
+                const AudioCtxClass = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtxClass) return null;
+
+                if (!adminAudioCtx) {
+                    adminAudioCtx = new AudioCtxClass();
+                }
+
+                if (resumeIfSuspended && adminAudioCtx.state === 'suspended' && typeof adminAudioCtx.resume === 'function') {
+                    adminAudioCtx.resume().catch(() => {});
+                }
+
+                return adminAudioCtx;
+            } catch (e) {
+                return null;
             }
-            return true;
         }
 
-        function isStoreOpenForOrders() {
-            if (state.settings && state.settings.storeOpen === false) {
-                showToast("غير مسموح بعمل طلبات جديدة الان", "fa-circle-xmark", 3500);
-                return false;
-            }
-            return true;
+        function bindUserGestureAudioUnlock() {
+            if (userGestureAudioBound) return;
+            userGestureAudioBound = true;
+
+            const unlockHandler = () => {
+                ensureAudioContext(true);
+            };
+
+            document.addEventListener('click', unlockHandler, { once: true });
+            document.addEventListener('pointerdown', unlockHandler, { once: true });
+            document.addEventListener('keydown', unlockHandler, { once: true });
         }
 
-        function isOrderRejectedByServer(resData) {
-            if (!resData || typeof resData !== 'object') return false;
-            if (resData.ok === false || resData.success === false) return true;
-            if (resData.storeOpen === false || resData.store_open === false) return true;
-            const st = String(resData.status || '').trim().toLowerCase();
-            if (st === 'closed' || st === 'store_closed' || st === 'orders_closed' || st === 'rejected' || st === 'error' || st === 'disabled') {
-                return true;
+        async function showNativeSystemNotification(title, body, tag = '') {
+            try {
+                if (!('Notification' in window)) return;
+
+                let perm = Notification.permission;
+                if (perm === 'default') {
+                    perm = await Notification.requestPermission();
+                }
+                if (perm !== 'granted') return;
+
+                const notifTitle = String(title || 'Miro MarkEt - المشغل').trim();
+                const notifOptions = {
+                    body: String(body || '').trim(),
+                    dir: 'rtl',
+                    lang: 'ar',
+                    tag: tag || ('miro-admin-' + Date.now()),
+                    renotify: true,
+                    requireInteraction: false,
+                    data: { url: window.location.href }
+                };
+
+                if ('serviceWorker' in navigator) {
+                    const reg = await navigator.serviceWorker.getRegistration();
+                    if (reg && typeof reg.showNotification === 'function') {
+                        await reg.showNotification(notifTitle, notifOptions);
+                        return;
+                    }
+                }
+
+                const n = new Notification(notifTitle, notifOptions);
+                n.onclick = function() {
+                    try {
+                        window.focus();
+                        n.close();
+                    } catch (e) {}
+                };
+            } catch (err) {
+                console.warn('Native notification note:', err);
             }
-            const msg = String(resData.message || resData.error || '').trim();
-            if (msg.includes('غير مسموح') || msg.includes('متوقف') || msg.includes('مغلق') || msg.toLowerCase().includes('closed')) {
-                return true;
+        }
+        window.showNativeSystemNotification = showNativeSystemNotification;
+
+        function handleIncomingAdminNotification(title, body, options = {}) {
+            const safeTitle = String(title || "إشعار جديد").trim();
+            const safeBody = String(body || "").trim();
+            const shouldSync = options.syncData !== false;
+            const shouldToast = options.showToast !== false;
+            const shouldNative = options.showNative !== false;
+
+            playNotificationAlert();
+            addAdminNotif(safeTitle, safeBody);
+
+            if (shouldToast) {
+                showAdminToast(safeBody ? `${safeTitle}: ${safeBody}` : safeTitle, 'fa-bell');
             }
-            return false;
+
+            if (shouldNative) {
+                showNativeSystemNotification(safeTitle, safeBody, options.tag || '');
+            }
+
+            if (shouldSync && isAdminAuthenticated) {
+                fetchAdminData(true);
+            }
+        }
+        window.handleIncomingAdminNotification = handleIncomingAdminNotification;
+
+        function flushPendingAdminPushEvents() {
+            const pending = window.__pendingAdminPushEvents;
+            if (!Array.isArray(pending) || pending.length === 0) return;
+            const items = pending.splice(0, pending.length);
+            items.forEach(item => {
+                handleIncomingAdminNotification(item.title, item.body, {
+                    launchURL: item.launchURL,
+                    syncData: true,
+                    showToast: true,
+                    showNative: true
+                });
+            });
         }
 
-        document.addEventListener('change', function(e) {
-            if (e.target.name === 'paymentMethod') {
-                const box = document.getElementById('instapayActionBox');
-                const submitBtn = document.getElementById('btnSubmitOrder');
-                if (e.target.value === 'InstaPay') {
-                    box.classList.remove('hidden');
-                    if (submitBtn) submitBtn.classList.add('hidden');
-                } else {
-                    box.classList.add('hidden');
-                    if (submitBtn) submitBtn.classList.remove('hidden');
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                ensureAudioContext(true);
+                flushPendingAdminPushEvents();
+                if (isAdminAuthenticated) {
+                    fetchAdminData(true);
                 }
             }
         });
 
-        async function validateAndSyncCartBeforeOrder() {
-            await fetchDataFromSheets(true);
+        window.addEventListener('focus', () => {
+            ensureAudioContext(true);
+            flushPendingAdminPushEvents();
+        });
 
-            if (!state.cart || state.cart.length === 0) {
-                showToast(
-                    state.lang === 'ar' ? "سلة التسوق فارغة!" : "Cart is empty!",
-                    "fa-basket-shopping"
-                );
-                return false;
+        window.addEventListener('DOMContentLoaded', () => {
+            bindUserGestureAudioUnlock();
+            renderAdminNotifs();
+            updateBiometricUIState();
+
+            if (sessionStorage.getItem(SESSION_UNLOCK_KEY) === '1') {
+                unlockAdminPanel(false);
+            } else {
+                lockAdminPanel();
             }
 
-            const validCart = [];
-            const removedNames = [];
+            flushPendingAdminPushEvents();
+        });
 
-            for (const item of state.cart) {
-                const fresh = state.products.find(p => String(p.id) === String(item.id) && p.available !== false);
-                if (fresh) {
-                    validCart.push({
-                        ...item,
-                        id: fresh.id,
-                        name: fresh.name || item.name,
-                        price: Number(fresh.price) || 0,
-                        image: fresh.image || item.image,
-                        unit: fresh.unit || item.unit || 'كجم'
-                    });
-                } else {
-                    removedNames.push(item.name);
-                }
+        function togglePinVisibility() {
+            const input = document.getElementById('adminPinInput');
+            const icon = document.getElementById('pinEyeIcon');
+            if (!input || !icon) return;
+            if (input.type === 'password') {
+                input.type = 'text';
+                icon.className = 'fa-solid fa-eye-slash';
+            } else {
+                input.type = 'password';
+                icon.className = 'fa-solid fa-eye';
             }
-
-            if (removedNames.length > 0) {
-                state.cart = validCart;
-                saveCart();
-                renderProducts(state.products);
-                updateCartUI();
-                showToast(
-                    state.lang === 'ar'
-                        ? `تم حذف منتجات لم تعد متاحة من السلة (${removedNames.join('، ')})، راجع السلة ثم أعد المحاولة.`
-                        : `Removed unavailable items (${removedNames.join(', ')}). Please review your cart.`,
-                    "fa-circle-xmark",
-                    4000
-                );
-                return false;
-            }
-
-            state.cart = validCart;
-            saveCart();
-            updateCartUI();
-            return true;
         }
 
-        async function openInstaPaySmart(event) {
-            if (event) event.preventDefault();
-            if (!isStoreOpenForOrders()) return;
+        function updateBiometricUIState() {
+            const hint = document.getElementById('biometricHintText');
+            const controlStatus = document.getElementById('controlBiometricStatus');
+            const hasCred = Boolean(localStorage.getItem(BIOMETRIC_CRED_KEY));
+            const supportsWebAuthn = Boolean(window.PublicKeyCredential && navigator.credentials);
 
-            const isCartValid = await validateAndSyncCartBeforeOrder();
-            if (!isCartValid) return;
-            
-            const fileInput = document.getElementById('receiptFileInput');
-            const statusText = document.getElementById('ocrStatusText');
-            if (fileInput) fileInput.value = "";
-            if (statusText) statusText.textContent = "يرجى رفع صورة (Screenshot) إيصال التحويل لنتحقق من المبلغ تلقائياً.";
-
-            const subtotal = state.cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
-            const delivery = state.settings.deliveryFee || 11;
-            const grandTotal = subtotal + delivery;
-
-            if (navigator.clipboard) {
-                navigator.clipboard.writeText(String(grandTotal)).catch(() => {});
-            }
-
-            showToast(`تم نسخ المبلغ (${grandTotal} ج.م) للحافظة، جاري فتح InstaPay...`, "fa-circle-check", 2000);
-
-            setTimeout(() => {
-                const instapayLink = `https://ipn.eg/S/minaibrahimtamer86/instapay/2xiyRD?am=${grandTotal}`;
-                window.location.href = instapayLink;
-                
-                setTimeout(() => {
-                    document.getElementById('uploadReceiptModal').classList.remove('hidden');
-                }, 1500);
-            }, 2000);
-        }
-
-        function closeUploadModal() {
-            const modal = document.getElementById('uploadReceiptModal');
-            const fileInput = document.getElementById('receiptFileInput');
-            const statusText = document.getElementById('ocrStatusText');
-            
-            if (modal) modal.classList.add('hidden');
-            if (fileInput) fileInput.value = "";
-            if (statusText) statusText.textContent = "يرجى رفع صورة (Screenshot) إيصال التحويل لنتحقق من المبلغ تلقائياً.";
-        }
-
-        async function processReceiptImage() {
-            if (!isStoreOpenForOrders()) return;
-
-            const fileInput = document.getElementById('receiptFileInput');
-            const statusText = document.getElementById('ocrStatusText');
-            const verifyBtn = document.getElementById('btnVerifyReceipt');
-
-            if (!fileInput.files || fileInput.files.length === 0) {
-                showToast("يرجى اختيار صورة الإيصال أولاً!", "fa-triangle-exclamation", 3000);
+            if (!supportsWebAuthn) {
+                if (hint) hint.textContent = "المتصفح الحالي لا يدعم بصمة الويب؛ استخدم كلمة المرور للدخول.";
+                if (controlStatus) controlStatus.textContent = "بصمة الويب غير مدعومة على هذا المتصفح.";
                 return;
             }
 
-            const file = fileInput.files[0];
-            verifyBtn.disabled = true;
-            statusText.textContent = "جاري قراءة وفحص الإيصال، يرجى الانتظار...";
+            if (hasCred) {
+                if (hint) hint.textContent = "البصمة مفعّلة على هذا الجهاز؛ اضغط (دخول بالبصمة) للفتح السريع.";
+                if (controlStatus) controlStatus.textContent = "البصمة مفعّلة ومربوطة بهذا الجهاز.";
+            } else {
+                if (hint) hint.textContent = "سجّل دخولك بكلمة المرور أولاً ثم فعّل البصمة من صفحة التحكم.";
+                if (controlStatus) controlStatus.textContent = "البصمة غير مفعّلة بعد على هذا الجهاز.";
+            }
+        }
 
-            const subtotal = state.cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
-            const delivery = state.settings.deliveryFee || 11;
-            const expectedTotal = subtotal + delivery;
+        function base64UrlToUint8Array(base64Url) {
+            const padding = '='.repeat((4 - (base64Url.length % 4)) % 4);
+            const base64 = (base64Url + padding).replace(/-/g, '+').replace(/_/g, '/');
+            const rawData = atob(base64);
+            const outputArray = new Uint8Array(rawData.length);
+            for (let i = 0; i < rawData.length; ++i) {
+                outputArray[i] = rawData.charCodeAt(i);
+            }
+            return outputArray;
+        }
 
-            const timeoutPromise = new Promise((_, reject) => 
-                setTimeout(() => reject(new Error("OCR Timeout")), 12000)
-            );
+        function uint8ArrayToBase64Url(buffer) {
+            const bytes = new Uint8Array(buffer);
+            let binary = '';
+            for (let i = 0; i < bytes.byteLength; i++) {
+                binary += String.fromCharCode(bytes[i]);
+            }
+            return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        }
+
+        async function enrollBiometricCredential() {
+            const errEl = document.getElementById('lockErrorMsg');
+            if (errEl) errEl.textContent = '';
+
+            if (!window.PublicKeyCredential || !navigator.credentials) {
+                showAdminToast("الجهاز أو المتصفح لا يدعم البصمة", "fa-circle-xmark");
+                return;
+            }
 
             try {
-                const recognitionPromise = Tesseract.recognize(file, 'ara+eng');
-                const { data: { text } } = await Promise.race([recognitionPromise, timeoutPromise]);
-                
-                const cleanText = text.replace(/\s+/g, '');
-                const foundAmount = cleanText.includes(String(expectedTotal)) || cleanText.includes(String(expectedTotal) + '.00');
+                const challenge = crypto.getRandomValues(new Uint8Array(32));
+                const userId = crypto.getRandomValues(new Uint8Array(16));
+                const rpId = window.location.hostname || 'localhost';
 
-                if (foundAmount) {
-                    statusText.textContent = "✅ تم التحقق من الإيصال والمبلغ بنجاح!";
-                    showToast("تم التحقق من الدفع بنجاح!", "fa-circle-check", 2500);
-                    setTimeout(() => {
-                        closeUploadModal();
-                        submitOrder("تم الدفع بنجاح عبر InstaPay (مؤكد بالذكاء الاصطناعي)");
-                    }, 1000);
-                } else {
-                    statusText.textContent = "⚠️ لم يتم مطابقة المبلغ تلقائياً. جاري إرسال الطلب للمراجعة اليدوية.";
-                    showToast("جاري إرسال الطلب للمراجعة اليدوية للإيصال", "fa-triangle-exclamation", 3000);
-                    setTimeout(() => {
-                        closeUploadModal();
-                        submitOrder("تم الدفع بـ InstaPay (قيد المراجعة اليدوية للإيصال)");
-                    }, 1000);
+                const credential = await navigator.credentials.create({
+                    publicKey: {
+                        challenge: challenge,
+                        rp: { name: "Miro MarkEt Admin", id: rpId },
+                        user: {
+                            id: userId,
+                            name: "admin_miro",
+                            displayName: "مشغل Miro MarkEt"
+                        },
+                        pubKeyCredParams: [{ alg: -7, type: "public-key" }, { alg: -257, type: "public-key" }],
+                        authenticatorSelection: {
+                            authenticatorAttachment: "platform",
+                            userVerification: "required"
+                        },
+                        timeout: 60000
+                    }
+                });
+
+                if (credential && credential.rawId) {
+                    localStorage.setItem(BIOMETRIC_CRED_KEY, uint8ArrayToBase64Url(credential.rawId));
+                    updateBiometricUIState();
+                    showAdminToast("تم تفعيل البصمة بنجاح على هذا الجهاز", "fa-fingerprint");
                 }
-            } catch (err) {
-                console.error("OCR Error or Timeout:", err);
-                statusText.textContent = "⚠️ تعذر الفحص الآلي، جاري إرسال الطلب للمراجعة اليدوية...";
-                setTimeout(() => {
-                    closeUploadModal();
-                    submitOrder("تم الدفع بـ InstaPay (قيد المراجعة اليدوية للإيصال)");
-                }, 1000);
-            } finally {
-                verifyBtn.disabled = false;
+            } catch (e) {
+                console.error("Biometric enroll error:", e);
+                showAdminToast("تم إلغاء أو تعذر تسجيل البصمة", "fa-circle-xmark");
             }
         }
 
-        function showToast(message, icon = 'fa-circle-info', duration = 3500) {
-            const toast = document.getElementById('customToast');
-            const toastMsg = document.getElementById('toastMessage');
-            const toastIcon = document.getElementById('toastIcon');
-            if (!toast || !toastMsg) return;
-            
-            toastMsg.textContent = message;
-            toastIcon.className = `fa-solid ${icon} text-amazon-yellow text-xl`;
-            
-            toast.classList.remove('opacity-0', 'pointer-events-none', '-translate-y-4');
-            toast.classList.add('opacity-100', 'translate-y-0');
-            
-            setTimeout(() => {
-                toast.classList.remove('opacity-100', 'translate-y-0');
-                toast.classList.add('opacity-0', 'pointer-events-none', '-translate-y-4');
-            }, duration);
-        }
+        async function handleBiometricLogin() {
+            const errEl = document.getElementById('lockErrorMsg');
+            if (errEl) errEl.textContent = '';
 
-        window.alert = function(message) { showToast(message, 'fa-bell', 3000); };
-
-        let appNotifications = JSON.parse(localStorage.getItem('miro_notifications')) || [
-            { id: 1, title: "مرحباً بك في Miro MarkEt", body: "استمتع بأفضل الخضروات والفواكه الطازجة بأفضل الأسعار.", date: "اليوم", read: false }
-        ];
-
-        function openNotificationModal() {
-            document.getElementById('notificationModal').classList.remove('hidden');
-            renderNotificationsUI();
-        }
-
-        function closeNotificationModal() {
-            document.getElementById('notificationModal').classList.add('hidden');
-        }
-
-        function addNotificationToCenter(title, body) {
-            const isDuplicate = appNotifications.some(n => n.title === title && n.body === body);
-            if (isDuplicate) return;
-
-            const newNotif = {
-                id: Date.now(),
-                title: title,
-                body: body,
-                date: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
-                read: false
-            };
-            appNotifications.unshift(newNotif);
-            saveNotifications();
-            renderNotificationsUI();
-        }
-
-        function saveNotifications() { localStorage.setItem('miro_notifications', JSON.stringify(appNotifications)); }
-
-        function renderNotificationsUI() {
-            const container = document.getElementById('notificationsListContainer');
-            const badge = document.getElementById('notificationBadge');
-            if (!container) return;
-            const unreadCount = appNotifications.filter(n => !n.read).length;
-            if (badge) {
-                if (unreadCount > 0) { badge.textContent = unreadCount; badge.classList.remove('hidden'); }
-                else { badge.classList.add('hidden'); }
-            }
-            if (appNotifications.length === 0) {
-                container.innerHTML = `<p class="text-gray-400 text-center py-8 text-xs">لا توجد إشعارات حالياً</p>`;
+            const savedCredId = localStorage.getItem(BIOMETRIC_CRED_KEY);
+            if (!savedCredId) {
+                if (errEl) errEl.textContent = "فعّل البصمة أولاً بعد تسجيل الدخول بكلمة المرور.";
                 return;
             }
-            container.innerHTML = appNotifications.map(n => `
-                <div class="p-3 rounded-xl border ${n.read ? 'bg-white border-gray-100 text-gray-600' : 'bg-amber-50/60 border-amber-200 text-gray-900 font-medium'} flex items-start justify-between gap-2 transition">
-                    <div class="space-y-1">
-                        <div class="flex items-center gap-1.5"><i class="fa-solid fa-circle-dot text-[8px] ${n.read ? 'text-gray-300' : 'text-amazon-orange'}"></i><h4 class="font-bold text-xs">${n.title}</h4></div>
-                        <p class="text-xs text-gray-600 leading-relaxed">${n.body}</p>
-                        <span class="text-[10px] text-gray-400 block">${n.date}</span>
+
+            if (!window.PublicKeyCredential || !navigator.credentials) {
+                if (errEl) errEl.textContent = "المتصفح لا يدعم التحقق بالبصمة.";
+                return;
+            }
+
+            try {
+                const challenge = crypto.getRandomValues(new Uint8Array(32));
+                const assertion = await navigator.credentials.get({
+                    publicKey: {
+                        challenge: challenge,
+                        allowCredentials: [{
+                            id: base64UrlToUint8Array(savedCredId),
+                            type: "public-key"
+                        }],
+                        userVerification: "required",
+                        timeout: 60000
+                    }
+                });
+
+                if (assertion) {
+                    unlockAdminPanel(true);
+                }
+            } catch (e) {
+                console.error("Biometric auth error:", e);
+                if (errEl) errEl.textContent = "فشل التحقق بالبصمة أو تم إلغاؤه.";
+            }
+        }
+
+        function handlePinLogin(event) {
+            if (event) event.preventDefault();
+            const input = document.getElementById('adminPinInput');
+            const errEl = document.getElementById('lockErrorMsg');
+            const entered = input ? input.value : '';
+
+            if (entered === ADMIN_ACCESS_PIN) {
+                if (input) input.value = '';
+                if (errEl) errEl.textContent = '';
+                unlockAdminPanel(true);
+            } else {
+                if (errEl) errEl.textContent = "كلمة المرور غير صحيحة، حاول مرة أخرى.";
+            }
+        }
+
+        function unlockAdminPanel(showWelcomeToast = true) {
+            ensureAudioContext(true);
+            isAdminAuthenticated = true;
+            sessionStorage.setItem(SESSION_UNLOCK_KEY, '1');
+            document.body.classList.remove('overflow-hidden');
+
+            const lockScreen = document.getElementById('admin-lock-screen');
+            if (lockScreen) lockScreen.classList.add('hidden');
+
+            renderOrdersAdmin();
+            fetchAdminData();
+
+            if (!syncIntervalId) {
+                syncIntervalId = setInterval(() => {
+                    if (isAdminAuthenticated) fetchAdminData(true);
+                }, 12000);
+            }
+
+            if (showWelcomeToast) {
+                showAdminToast("تم فتح لوحة المشغل بنجاح", "fa-shield-halved");
+            }
+        }
+
+        function lockAdminPanel() {
+            isAdminAuthenticated = false;
+            sessionStorage.removeItem(SESSION_UNLOCK_KEY);
+            document.body.classList.add('overflow-hidden');
+
+            if (syncIntervalId) {
+                clearInterval(syncIntervalId);
+                syncIntervalId = null;
+            }
+
+            const pinInput = document.getElementById('adminPinInput');
+            const errEl = document.getElementById('lockErrorMsg');
+            if (pinInput) pinInput.value = '';
+            if (errEl) errEl.textContent = '';
+
+            updateBiometricUIState();
+
+            const lockScreen = document.getElementById('admin-lock-screen');
+            if (lockScreen) lockScreen.classList.remove('hidden');
+        }
+
+        async function postToScript(payloadObj) {
+            if (!isAdminAuthenticated) {
+                throw new Error("Unauthorized");
+            }
+            const params = new URLSearchParams();
+            params.append('payload', JSON.stringify(payloadObj));
+            Object.keys(payloadObj).forEach(key => {
+                params.append(key, String(payloadObj[key]));
+            });
+
+            const res = await fetch(SCRIPT_URL, {
+                method: 'POST',
+                redirect: 'follow',
+                body: params
+            });
+            const text = await res.text();
+            console.log("POST Response for", payloadObj.action, ":", text);
+            try {
+                return JSON.parse(text);
+            } catch (e) {
+                return { raw: text };
+            }
+        }
+
+        function showAdminToast(msg, icon = 'fa-circle-check') {
+            const toast = document.getElementById('adminToast');
+            const textEl = document.getElementById('toastText');
+            const iconEl = document.getElementById('toastIcon');
+            if (!toast || !textEl || !iconEl) return;
+
+            textEl.textContent = msg;
+            iconEl.className = `fa-solid ${icon} text-amber-400 text-lg`;
+            toast.classList.remove('opacity-0', 'pointer-events-none', '-translate-y-4');
+            toast.classList.add('opacity-100', 'translate-y-0');
+
+            clearTimeout(window.__adminToastTimer);
+            window.__adminToastTimer = setTimeout(() => {
+                toast.classList.remove('opacity-100', 'translate-y-0');
+                toast.classList.add('opacity-0', 'pointer-events-none', '-translate-y-4');
+            }, 6000);
+        }
+
+        function playNotificationAlert() {
+            try {
+                const ctx = ensureAudioContext(true);
+                if (!ctx || ctx.state !== 'running') return;
+
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(880, ctx.currentTime);
+                osc.frequency.setValueAtTime(1100, ctx.currentTime + 0.15);
+                gain.gain.setValueAtTime(0.2, ctx.currentTime);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start();
+                osc.stop(ctx.currentTime + 0.35);
+            } catch (e) {}
+        }
+
+        function addAdminNotif(title, body) {
+            adminState.notifications.unshift({
+                id: Date.now() + Math.random(),
+                title,
+                body,
+                time: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
+                unread: true
+            });
+            if (adminState.notifications.length > 50) adminState.notifications.pop();
+            localStorage.setItem('admin_notifs', JSON.stringify(adminState.notifications));
+            renderAdminNotifs();
+        }
+
+        function renderAdminNotifs() {
+            const badge = document.getElementById('adminNotifBadge');
+            const list = document.getElementById('adminNotifList');
+            const unread = adminState.notifications.filter(n => n.unread).length;
+            if (unread > 0) {
+                badge.textContent = unread;
+                badge.classList.remove('hidden');
+            } else {
+                badge.classList.add('hidden');
+            }
+            if (adminState.notifications.length === 0) {
+                list.innerHTML = `<p class="text-center text-gray-400 py-6">لا توجد إشعارات</p>`;
+                return;
+            }
+            list.innerHTML = adminState.notifications.map(n => `
+                <div class="p-3 rounded-xl border ${n.unread ? 'bg-amber-50 border-amber-200' : 'bg-gray-50 border-gray-100'}">
+                    <div class="flex justify-between font-bold text-gray-800">
+                        <span>${n.title}</span>
+                        <span class="text-[10px] text-gray-400">${n.time}</span>
                     </div>
-                    <div class="flex items-center gap-1">
-                        ${!n.read ? `<button onclick="markAsRead(${n.id})" class="text-[10px] text-emerald-700 hover:underline px-1">قراءة</button>` : ''}
-                        <button onclick="deleteNotification(${n.id})" class="text-gray-400 hover:text-red-600 p-1"><i class="fa-solid fa-trash-can text-xs"></i></button>
+                    <p class="text-gray-600 mt-1">${n.body}</p>
+                </div>
+            `).join('');
+        }
+
+        function openNotifDrawer() {
+            ensureAudioContext(true);
+            adminState.notifications.forEach(n => n.unread = false);
+            localStorage.setItem('admin_notifs', JSON.stringify(adminState.notifications));
+            renderAdminNotifs();
+            document.getElementById('notifDrawer').classList.remove('hidden');
+        }
+        function closeNotifDrawer() { document.getElementById('notifDrawer').classList.add('hidden'); }
+        function clearAdminNotifs() {
+            adminState.notifications = [];
+            localStorage.setItem('admin_notifs', '[]');
+            renderAdminNotifs();
+        }
+
+        function switchAdminTab(tab) {
+            ensureAudioContext(true);
+            document.querySelectorAll('.admin-page').forEach(p => p.classList.add('hidden'));
+            document.getElementById(`page-${tab}`).classList.remove('hidden');
+            document.querySelectorAll('.admin-nav').forEach(b => {
+                b.classList.remove('text-amber-600', 'font-extrabold');
+                b.classList.add('text-gray-500', 'font-semibold');
+            });
+            const active = document.getElementById(`tab-btn-${tab}`);
+            active.classList.remove('text-gray-500', 'font-semibold');
+            active.classList.add('text-amber-600', 'font-extrabold');
+        }
+
+        async function fetchAdminData(isSilent = false) {
+            if (!isAdminAuthenticated) return;
+            const refreshIcon = document.getElementById('refreshIcon');
+            if (!isSilent && refreshIcon) refreshIcon.classList.add('animate-spin');
+
+            try {
+                const url = `${SCRIPT_URL}?action=getAll&admin=true&_nocache=${Date.now()}`;
+                const res = await fetch(url, { cache: "no-store" });
+                if (!res.ok) throw new Error("HTTP " + res.status);
+                const data = await res.json();
+
+                const isFirstLoad = !adminState.isFirstFetchDone && adminState.knownOrderIds.size === 0 && adminState.knownCustomerPhones.size === 0;
+
+                if (Array.isArray(data.orders)) {
+                    data.orders.forEach(o => {
+                        if (!adminState.knownOrderIds.has(o.id)) {
+                            adminState.knownOrderIds.add(o.id);
+                            if (!isFirstLoad) {
+                                const orderTitle = "🛒 طلب شراء جديد";
+                                const orderBody = `العميل: ${o.name} | الإجمالي: ${o.total} ج.م (${o.id})`;
+                                playNotificationAlert();
+                                addAdminNotif(orderTitle, orderBody);
+                                showAdminToast(`طلب شراء جديد من ${o.name}`, 'fa-cart-plus');
+                                showNativeSystemNotification(orderTitle, orderBody, `order-${o.id}`);
+                            }
+                        }
+                        if (String(o.status).includes('طلب إلغاء') && !adminState.knownCancelIds.has(o.id)) {
+                            adminState.knownCancelIds.add(o.id);
+                            if (!isFirstLoad) {
+                                const cancelTitle = "⚠️ طلب إلغاء أوردر";
+                                const cancelBody = `العميل ${o.name} طلب إلغاء الأوردر ${o.id}`;
+                                playNotificationAlert();
+                                addAdminNotif(cancelTitle, cancelBody);
+                                showAdminToast(`طلب إلغاء للأوردر ${o.id}`, 'fa-triangle-exclamation');
+                                showNativeSystemNotification(cancelTitle, cancelBody, `cancel-${o.id}`);
+                            }
+                        }
+                    });
+                    localStorage.setItem('admin_known_orders', JSON.stringify([...adminState.knownOrderIds]));
+                    localStorage.setItem('admin_known_cancels', JSON.stringify([...adminState.knownCancelIds]));
+                    adminState.orders = data.orders;
+                }
+
+                if (Array.isArray(data.customers)) {
+                    data.customers.forEach(c => {
+                        if (!adminState.knownCustomerPhones.has(c.phone)) {
+                            adminState.knownCustomerPhones.add(c.phone);
+                            if (!isFirstLoad) {
+                                const custTitle = "👤 طلب تسجيل عميل";
+                                const custBody = `الاسم: ${c.name} | الهاتف: ${c.phone}`;
+                                playNotificationAlert();
+                                addAdminNotif(custTitle, custBody);
+                                showAdminToast(`طلب تسجيل عميل جديد: ${c.name}`, 'fa-user-plus');
+                                showNativeSystemNotification(custTitle, custBody, `cust-${c.phone}`);
+                            }
+                        }
+                    });
+                    localStorage.setItem('admin_known_custs', JSON.stringify([...adminState.knownCustomerPhones]));
+                    adminState.customers = data.customers;
+                }
+
+                if (Array.isArray(data.products)) {
+                    adminState.products = data.products;
+                }
+
+                if (data.settings && typeof data.settings.storeOpen !== 'undefined') {
+                    adminState.storeOpen = Boolean(data.settings.storeOpen);
+                }
+
+                adminState.isFirstFetchDone = true;
+
+                renderOrdersAdmin();
+                renderCustomersAdmin();
+                renderProductsAdmin();
+                renderStoreControlUI();
+
+            } catch (err) {
+                console.error("Fetch Admin Data Error:", err);
+                if (!isSilent) showAdminToast("تعذر الاتصال بقاعدة البيانات", "fa-wifi");
+            } finally {
+                if (refreshIcon) refreshIcon.classList.remove('animate-spin');
+            }
+        }
+
+        function parseOrderDateInfo(dateStr) {
+            const fallback = {
+                timestamp: 0,
+                dayStart: 0,
+                formattedDate: 'غير محدد',
+                hasValidDate: false
+            };
+
+            if (!dateStr) return fallback;
+
+            const clean = String(dateStr)
+                .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+                .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+                .replace(/[\u200e\u200f\u202a-\u202e]/g, '')
+                .trim();
+
+            let year, month, day;
+            let matchedDate = false;
+
+            const ymdMatch = clean.match(/(\d{4})\s*[\/\-]\s*(\d{1,2})\s*[\/\-]\s*(\d{1,2})/);
+            if (ymdMatch) {
+                year = parseInt(ymdMatch[1], 10);
+                month = parseInt(ymdMatch[2], 10) - 1;
+                day = parseInt(ymdMatch[3], 10);
+                matchedDate = true;
+            }
+
+            if (!matchedDate) {
+                const slashMatch = clean.match(/(\d{1,2})\s*[\/\-]\s*(\d{1,2})\s*[\/\-]\s*(\d{2,4})/);
+                if (slashMatch) {
+                    let p1 = parseInt(slashMatch[1], 10);
+                    let p2 = parseInt(slashMatch[2], 10);
+                    year = parseInt(slashMatch[3], 10);
+                    if (year < 100) year += 2000;
+
+                    const now = new Date();
+                    const curDay = now.getDate();
+                    const curMonthIdx = now.getMonth();
+
+                    if (p1 > 12) {
+                        day = p1;
+                        month = p2 - 1;
+                    } else if (p2 > 12) {
+                        month = p1 - 1;
+                        day = p2;
+                    } else if (p1 === curDay && (p2 - 1) === curMonthIdx) {
+                        day = p1;
+                        month = p2 - 1;
+                    } else if (p2 === curDay && (p1 - 1) === curMonthIdx) {
+                        month = p1 - 1;
+                        day = p2;
+                    } else {
+                        day = p1;
+                        month = p2 - 1;
+                    }
+                    matchedDate = true;
+                }
+            }
+
+            if (!matchedDate) {
+                const parsedNative = new Date(clean);
+                if (!isNaN(parsedNative.getTime()) && clean.match(/\d{4}/)) {
+                    year = parsedNative.getFullYear();
+                    month = parsedNative.getMonth();
+                    day = parsedNative.getDate();
+                    matchedDate = true;
+                }
+            }
+
+            if (!matchedDate) return fallback;
+
+            let hours = 0, minutes = 0, seconds = 0;
+            const timeMatch = clean.match(/(\d{1,2})\s*:\s*(\d{1,2})(?:\s*:\s*(\d{1,2}))?/);
+            if (timeMatch) {
+                hours = parseInt(timeMatch[1], 10);
+                minutes = parseInt(timeMatch[2], 10);
+                seconds = timeMatch[3] ? parseInt(timeMatch[3], 10) : 0;
+
+                const isPM = clean.includes('م') || /\bpm\b/i.test(clean);
+                const isAM = clean.includes('ص') || /\bam\b/i.test(clean);
+                if (isPM && hours < 12) hours += 12;
+                if (isAM && hours === 12) hours = 0;
+            }
+
+            const dateObj = new Date(year, month, day, hours, minutes, seconds);
+            if (isNaN(dateObj.getTime())) return fallback;
+
+            const dayStart = new Date(year, month, day).getTime();
+            const pad = n => String(n).padStart(2, '0');
+            const formattedDate = `${pad(day)}/${pad(month + 1)}/${year}`;
+
+            return {
+                timestamp: dateObj.getTime(),
+                dayStart: dayStart,
+                formattedDate: formattedDate,
+                hasValidDate: true
+            };
+        }
+
+        function buildOrderCardHtml(o) {
+            const st = String(o.status || 'قيد الانتظار').trim();
+            let badgeColor = 'bg-amber-100 text-amber-800';
+            if (st === 'مقبول') badgeColor = 'bg-blue-100 text-blue-800';
+            else if (st === 'تم التوصيل') badgeColor = 'bg-emerald-100 text-emerald-800';
+            else if (st === 'تم الالغاء') badgeColor = 'bg-red-100 text-red-800';
+            else if (st.includes('طلب إلغاء')) badgeColor = 'bg-orange-100 text-orange-800 border border-orange-300';
+
+            return `
+            <div class="bg-white p-3.5 rounded-2xl shadow-sm border border-gray-100 space-y-2.5">
+                <div class="flex justify-between items-start border-b pb-2">
+                    <div>
+                        <span class="text-xs font-black text-gray-900">${o.name || 'عميل'}</span>
+                        <a href="tel:${o.phone}" class="block text-[11px] text-emerald-700 font-bold" dir="ltr">${o.phone}</a>
+                    </div>
+                    <div class="text-left">
+                        <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full ${badgeColor}">${st}</span>
+                        <span class="block text-[10px] text-gray-400 mt-1">${o.id}</span>
+                    </div>
+                </div>
+
+                <div class="text-xs text-gray-700 space-y-1">
+                    <p><strong class="text-gray-500">العنوان:</strong> ${o.address || '-'}</p>
+                    <p class="bg-gray-50 p-2 rounded-lg border text-[11px] leading-relaxed"><strong>المنتجات:</strong> ${o.items || '-'}</p>
+                    <div class="flex justify-between items-center pt-1 font-bold">
+                        <span class="text-emerald-700 text-sm">الإجمالي: ${o.total} ج.م</span>
+                        <span class="text-[10px] bg-purple-50 text-purple-800 px-2 py-0.5 rounded border border-purple-200">${o.payment}</span>
+                    </div>
+                    <p class="text-[10px] text-gray-400">${o.date}</p>
+                </div>
+
+                <div class="grid grid-cols-4 gap-1.5 pt-2 border-t">
+                    <button onclick="updateOrderStatus('${o.id}', 'قيد الانتظار')" class="py-1.5 rounded-lg text-[10px] font-bold border transition ${st === 'قيد الانتظار' ? 'bg-amber-500 text-white border-amber-600' : 'bg-amber-50 text-amber-800 border-amber-200'}">قيد الانتظار</button>
+                    <button onclick="updateOrderStatus('${o.id}', 'مقبول')" class="py-1.5 rounded-lg text-[10px] font-bold border transition ${st === 'مقبول' ? 'bg-blue-600 text-white border-blue-700' : 'bg-blue-50 text-blue-800 border-blue-200'}">مقبول</button>
+                    <button onclick="updateOrderStatus('${o.id}', 'تم التوصيل')" class="py-1.5 rounded-lg text-[10px] font-bold border transition ${st === 'تم التوصيل' ? 'bg-emerald-600 text-white border-emerald-700' : 'bg-emerald-50 text-emerald-800 border-emerald-200'}">تم التوصيل</button>
+                    <button onclick="updateOrderStatus('${o.id}', 'تم الالغاء')" class="py-1.5 rounded-lg text-[10px] font-bold border transition ${st === 'تم الالغاء' ? 'bg-red-600 text-white border-red-700' : 'bg-red-50 text-red-800 border-red-200'}">تم الالغاء</button>
+                </div>
+            </div>`;
+        }
+
+        function renderOrdersAdmin() {
+            const container = document.getElementById('ordersGroupedContainer');
+
+            const now = new Date();
+            const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+            const ONE_DAY_MS = 86400000;
+            const pad = n => String(n).padStart(2, '0');
+            const todayFormatted = `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()}`;
+
+            let todayCount = 0, pendingCount = 0, cancelCount = 0;
+
+            const enriched = adminState.orders.map((o, idx) => {
+                const st = String(o.status || 'قيد الانتظار').trim();
+                if (st === 'قيد الانتظار') pendingCount++;
+                if (st.includes('إلغاء') && st !== 'تم الالغاء') cancelCount++;
+
+                const info = parseOrderDateInfo(o.date);
+                if (info.hasValidDate && info.dayStart === todayStart) todayCount++;
+
+                return { ...o, _info: info, _sheetIndex: idx };
+            });
+
+            enriched.sort((a, b) => {
+                if (b._info.timestamp !== a._info.timestamp) {
+                    return b._info.timestamp - a._info.timestamp;
+                }
+                return a._sheetIndex - b._sheetIndex;
+            });
+
+            document.getElementById('statTodayCount').textContent = todayCount;
+            document.getElementById('statPendingCount').textContent = pendingCount;
+            document.getElementById('statCancelCount').textContent = cancelCount;
+
+            const todayOrders = enriched.filter(item => item._info.hasValidDate && item._info.dayStart === todayStart);
+            let html = `
+            <div class="space-y-2.5">
+                <div class="flex items-center justify-between px-1">
+                    <h2 class="font-extrabold text-sm text-gray-900 flex items-center gap-2">
+                        <i class="fa-solid fa-calendar-day text-emerald-600"></i> تاريخ اليوم ${todayFormatted}
+                    </h2>
+                    <span class="text-[11px] font-bold bg-white px-2.5 py-0.5 rounded-lg border ${todayOrders.length > 0 ? 'text-emerald-700 border-emerald-200' : 'text-gray-400'}">
+                        ${todayOrders.length} طلب
+                    </span>
+                </div>
+                <div class="space-y-3">
+                    ${todayOrders.length > 0
+                        ? todayOrders.map(buildOrderCardHtml).join('')
+                        : `<div class="bg-white/80 border border-dashed border-gray-300 rounded-xl p-4 text-center text-xs text-gray-400 font-semibold">لا يوجد طلبات</div>`
+                    }
+                </div>
+            </div>`;
+
+            const pastGroupsMap = new Map();
+            const unparsedOrders = [];
+
+            enriched.forEach(item => {
+                if (!item._info.hasValidDate) {
+                    unparsedOrders.push(item);
+                    return;
+                }
+                if (item._info.dayStart === todayStart) return;
+
+                const key = item._info.dayStart;
+                if (!pastGroupsMap.has(key)) {
+                    const diffDays = Math.round((todayStart - item._info.dayStart) / ONE_DAY_MS);
+                    let label = `${item._info.formattedDate}`;
+                    if (diffDays === 1) label = `${item._info.formattedDate} (اليوم السابق)`;
+                    else if (diffDays === 2) label = `${item._info.formattedDate} (اليوم الأسبق)`;
+
+                    pastGroupsMap.set(key, {
+                        dayStart: item._info.dayStart,
+                        label: label,
+                        items: []
+                    });
+                }
+                pastGroupsMap.get(key).items.push(item);
+            });
+
+            const sortedPastGroups = Array.from(pastGroupsMap.values()).sort((a, b) => b.dayStart - a.dayStart);
+
+            sortedPastGroups.forEach(group => {
+                html += `
+                <div class="space-y-2.5 pt-3 border-t border-gray-200">
+                    <div class="flex items-center justify-between px-1">
+                        <h2 class="font-extrabold text-sm text-gray-700 flex items-center gap-2">
+                            <i class="fa-solid fa-calendar-days text-gray-500"></i> ${group.label}
+                        </h2>
+                        <span class="text-[11px] font-bold bg-white px-2.5 py-0.5 rounded-lg border text-gray-600">
+                            ${group.items.length} طلب
+                        </span>
+                    </div>
+                    <div class="space-y-3">
+                        ${group.items.map(buildOrderCardHtml).join('')}
+                    </div>
+                </div>`;
+            });
+
+            if (unparsedOrders.length > 0) {
+                html += `
+                <div class="space-y-2.5 pt-3 border-t border-gray-200">
+                    <div class="flex items-center justify-between px-1">
+                        <h2 class="font-extrabold text-sm text-gray-700 flex items-center gap-2">
+                            <i class="fa-solid fa-box text-gray-500"></i> طلبات أخرى
+                        </h2>
+                        <span class="text-[11px] font-bold bg-white px-2.5 py-0.5 rounded-lg border text-gray-600">
+                            ${unparsedOrders.length} طلب
+                        </span>
+                    </div>
+                    <div class="space-y-3">
+                        ${unparsedOrders.map(buildOrderCardHtml).join('')}
+                    </div>
+                </div>`;
+            }
+
+            container.innerHTML = html;
+        }
+
+        async function updateOrderStatus(orderId, newStatus) {
+            const cleanId = String(orderId || '').trim();
+            const target = adminState.orders.find(o => String(o.id).trim() === cleanId);
+            const oldStatus = target ? target.status : 'قيد الانتظار';
+
+            showAdminToast(`جاري تحديث حالة الطلب إلى (${newStatus})...`, 'fa-spinner fa-spin');
+            try {
+                const res = await postToScript({ action: 'admin_update_order', order_id: cleanId, status: newStatus });
+                if (res && res.status === 'error') throw new Error(res.message || 'Error');
+                if (target) target.status = newStatus;
+                renderOrdersAdmin();
+                showAdminToast(`تم تحديث الطلب ${cleanId} إلى ${newStatus}`);
+                setTimeout(() => fetchAdminData(true), 2000);
+            } catch (e) {
+                console.error(e);
+                if (target) target.status = oldStatus;
+                renderOrdersAdmin();
+                showAdminToast("حدث خطأ أثناء التحديث في الشيت", "fa-circle-xmark");
+            }
+        }
+
+        function renderCustomersAdmin() {
+            const container = document.getElementById('customersList');
+            const badge = document.getElementById('customersCountBadge');
+            const dot = document.getElementById('pendingCustDot');
+
+            const pendingCusts = adminState.customers.filter(c => c.status !== 'مفعل');
+            if (pendingCusts.length > 0) dot.classList.remove('hidden');
+            else dot.classList.add('hidden');
+
+            badge.textContent = `(${adminState.customers.length} عميل)`;
+
+            if (adminState.customers.length === 0) {
+                container.innerHTML = `<p class="text-xs text-gray-400 text-center bg-white p-5 rounded-xl">لا يوجد عملاء مسجلون</p>`;
+                return;
+            }
+
+            const sorted = [...adminState.customers].sort((a, b) => (a.status === 'مفعل' ? 1 : -1));
+
+            container.innerHTML = sorted.map(c => {
+                const isActive = c.status === 'مفعل';
+                return `
+                <div class="bg-white p-3.5 rounded-2xl shadow-sm border ${isActive ? 'border-gray-100' : 'border-amber-300 bg-amber-50/30'} space-y-2.5">
+                    <div class="flex justify-between items-start">
+                        <div>
+                            <h3 class="font-bold text-sm text-gray-900">${c.name}</h3>
+                            <p class="text-xs text-emerald-700 font-bold" dir="ltr">${c.phone}</p>
+                            <p class="text-[11px] text-gray-500 mt-0.5">${c.address}</p>
+                            <p class="text-[10px] text-gray-400">${c.email} | ${c.date || ''}</p>
+                        </div>
+                        <span class="text-[10px] font-extrabold px-2.5 py-1 rounded-full ${isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
+                            ${isActive ? 'مفعل' : 'قيد الانتظار'}
+                        </span>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2 pt-2 border-t">
+                        <button onclick="updateCustomerStatus('${c.phone}', 'مفعل')" class="py-2 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${isActive ? 'bg-emerald-600 text-white shadow' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}">
+                            <i class="fa-solid fa-check"></i> مفعل
+                        </button>
+                        <button onclick="updateCustomerStatus('${c.phone}', 'قيد الانتظار')" class="py-2 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 ${!isActive ? 'bg-amber-500 text-white shadow' : 'bg-amber-50 text-amber-800 border border-amber-200'}">
+                            <i class="fa-solid fa-clock"></i> قيد الانتظار
+                        </button>
+                    </div>
+                </div>`;
+            }).join('');
+        }
+
+        async function updateCustomerStatus(phone, status) {
+            const cleanPhone = String(phone || '').trim();
+            const cust = adminState.customers.find(c => String(c.phone).trim() === cleanPhone);
+            const oldStatus = cust ? cust.status : 'قيد الانتظار';
+
+            showAdminToast(`جاري تحديث حالة العميل...`, 'fa-spinner fa-spin');
+            try {
+                const res = await postToScript({ action: 'admin_update_customer', phone: cleanPhone, status });
+                if (res && (res.status === 'error' || res.status === 'not_found')) {
+                    throw new Error(res.status + ': ' + (res.message || 'Customer update failed'));
+                }
+                if (cust) cust.status = status;
+                renderCustomersAdmin();
+                showAdminToast(`تم تغيير حالة العميل إلى (${status})`);
+                setTimeout(() => fetchAdminData(true), 2000);
+            } catch (e) {
+                console.error("updateCustomerStatus failed:", e);
+                if (cust) cust.status = oldStatus;
+                renderCustomersAdmin();
+                showAdminToast("فشل تحديث حالة العميل في الشيت", "fa-circle-xmark");
+            }
+        }
+
+        function renderProductsAdmin() {
+            const container = document.getElementById('adminProductsList');
+            const term = (document.getElementById('adminProdSearch').value || '').toLowerCase().trim();
+            const filtered = adminState.products.filter(p => p.name.toLowerCase().includes(term));
+
+            if (filtered.length === 0) {
+                container.innerHTML = `<p class="text-xs text-gray-400 text-center bg-white p-5 rounded-xl">لا توجد منتجات مطابقة</p>`;
+                return;
+            }
+
+            container.innerHTML = filtered.map(p => `
+                <div class="bg-white p-3 rounded-2xl shadow-sm border border-gray-100 flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2.5 flex-1 min-w-0">
+                        <img src="${p.image || 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=200'}" class="w-12 h-12 rounded-xl object-cover bg-gray-100 shrink-0">
+                        <div class="min-w-0 flex-1">
+                            <h4 class="font-bold text-xs text-gray-800 truncate">${p.name}</h4>
+                            <span class="text-[10px] text-gray-400">${p.category}</span>
+                            <div class="flex items-center gap-1.5 mt-1">
+                                <input type="number" id="price-input-${p.id}" value="${p.price}" class="w-20 text-xs font-bold p-1 border rounded-lg bg-gray-50 text-center">
+                                <span class="text-[10px] font-bold text-gray-500">ج.م</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-col items-end gap-1.5 shrink-0">
+                        <label class="inline-flex items-center gap-1.5 cursor-pointer bg-gray-50 px-2 py-1 rounded-lg border">
+                            <input type="checkbox" id="avail-check-${p.id}" ${p.available ? 'checked' : ''} class="accent-emerald-600 w-4 h-4">
+                            <span class="text-[11px] font-bold ${p.available ? 'text-emerald-700' : 'text-red-600'}">${p.available ? 'متاح' : 'غير متاح'}</span>
+                        </label>
+                        <button onclick="saveProductAdmin('${p.id}')" class="bg-[#131921] text-amber-400 text-[11px] font-bold px-3 py-1.5 rounded-lg shadow active:scale-95 transition">
+                            <i class="fa-solid fa-floppy-disk ml-1"></i> حفظ
+                        </button>
                     </div>
                 </div>
             `).join('');
         }
 
-        function markAsRead(id) { const n = appNotifications.find(x => x.id === id); if (n) { n.read = true; saveNotifications(); renderNotificationsUI(); } }
-        function markAllNotificationsAsRead() { appNotifications.forEach(n => n.read = true); saveNotifications(); renderNotificationsUI(); }
-        function clearAllNotifications() { appNotifications = []; saveNotifications(); renderNotificationsUI(); }
-        function deleteNotification(id) { appNotifications = appNotifications.filter(n => n.id !== id); saveNotifications(); renderNotificationsUI(); }
+        async function saveProductAdmin(prodId) {
+            const priceVal = Number(document.getElementById(`price-input-${prodId}`).value);
+            const availVal = document.getElementById(`avail-check-${prodId}`).checked;
 
-        let pendingConfirmCallback = null;
-        function openCustomConfirm(title, message, onConfirm) {
-            document.getElementById('confirmTitle').textContent = title;
-            document.getElementById('confirmMessage').textContent = message;
-            pendingConfirmCallback = onConfirm;
-            document.getElementById('customConfirmModal').classList.remove('hidden');
-        }
-        function closeConfirmModal() { document.getElementById('customConfirmModal').classList.add('hidden'); pendingConfirmCallback = null; }
-        document.getElementById('btnConfirmYes').addEventListener('click', () => { if (pendingConfirmCallback) pendingConfirmCallback(); closeConfirmModal(); });
-
-        const i18n = {
-            ar: {
-                deliverTo: "التوصيل إلى: اختر موقعك", live: "مباشر", todayOffers: "عروض اليوم",
-                bannerTitle: "خضروات وفواكه طازجة 100%", bannerSub: "توصيل سريع حتى باب المنزل بأفضل الأسعار!",
-                shopNow: "تسوق الآن", catAll: "الكل", catFruits: "🍎 فواكه طازجة", catVeggies: "🥦 خضروات طازجة",
-                catHerbs: "🥬 ورقيات واعشاب", availableProducts: "المنتجات المتاحة", yourCart: "سلة التسوق الخاصة بك",
-                emptyCart: "سلتك فارغة حالياً", startShopping: "ابدأ التسوق الآن", billAndDelivery: "تفاصيل الفاتورة والتوصيل",
-                subtotal: "إجمالي المنتجات:", deliveryFee: "رسوم التوصيل:", total: "المبلغ الإجمالي:", confirmOrder: "تأكيد وإرسال الطلب",
-                signIn: "تسجيل الدخول", signUp: "حساب جديد", signOut: "تسجيل الخروج", appSettings: "إعدادات التطبيق",
-                appLang: "لغة التطبيق / Language", navHome: "الرئيسية", navCart: "السلة", navAccount: "حسابي", navSettings: "الإعدادات",
-                saveAndContinue: "حفظ ومتابعة", egp: "ج.م", kg: "كجم", addToCart: "إضافة للسلة", guest: "زائر",
-                notLoggedIn: "لم يتم تسجيل الدخول", pastOrders: "طلباتي السابقة", updateStatuses: "تحديث الحالات",
-                noOrders: "لا توجد طلبات سابقة حتى الآن", orderIdLabel: "رقم الطلب:", itemsLabel: "المنتجات:"
-            },
-            en: {
-                deliverTo: "Deliver to: Select Location", live: "LIVE", todayOffers: "Today's Offers",
-                bannerTitle: "100% Fresh Vegetables & Fruits", bannerSub: "Fast home delivery with the best market prices!",
-                shopNow: "Shop Now", catAll: "All", catFruits: "🍎 Fresh Fruits", catVeggies: "🥦 Fresh Vegetables",
-                catHerbs: "🥬 Fresh Herbs", availableProducts: "Available Products", yourCart: "Your Shopping Cart",
-                emptyCart: "Your cart is currently empty", startShopping: "Start Shopping Now", billAndDelivery: "Billing & Delivery Details",
-                subtotal: "Subtotal:", deliveryFee: "Delivery Fee:", total: "Grand Total:", confirmOrder: "Confirm & Submit Order",
-                signIn: "Sign In", signUp: "Sign Up", signOut: "Sign Out", appSettings: "Settings",
-                appLang: "Language / لغة التطبيق", navHome: "Home", navCart: "Cart", navAccount: "Account", navSettings: "Settings",
-                saveAndContinue: "Save & Continue", egp: "EGP", kg: "kg", addToCart: "Add to Cart", guest: "Guest",
-                notLoggedIn: "Not Signed In", pastOrders: "My Past Orders", updateStatuses: "Update Statuses",
-                noOrders: "No past orders yet", orderIdLabel: "Order ID:", itemsLabel: "Items:"
-            }
-        };
-
-        const mockProducts = [
-            { id: "1", name: "طماطم بلدي", price: 0, category: "خضروات", unit: "كجم", available: true, image: "https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=400" },
-            { id: "2", name: "خيار", price: 0, category: "خضروات", unit: "كجم", available: true, image: "https://images.unsplash.com/photo-1449300079323-02e209d9d3a6?w=400" }
-        ];
-
-        let state = {
-            lang: localStorage.getItem('miro_lang') || 'ar',
-            user: JSON.parse(localStorage.getItem('miro_user')) || null,
-            settings: {
-                scriptUrl: "https://script.google.com/macros/s/AKfycbwkngo3NbA-grpxsb04CXKIVl7Yj868a3_53ONBf2GupIdvKUqo3vbM6FMO4kv92wWd/exec",
-                deliveryFee: 11,
-                storeOpen: true
-            },
-            cart: JSON.parse(localStorage.getItem('miro_cart')) || [],
-            products: mockProducts,
-            customers: [],
-            selectedCategory: 'all'
-        };
-
-        let tempRegistrationData = null;
-        let approvalAutoPollTimer = null;
-
-        function startApprovalAutoCheck() {
-            stopApprovalAutoCheck();
-            approvalAutoPollTimer = setInterval(async () => {
-                const modalEl = document.getElementById('loginModal');
-                const step2El = document.getElementById('authFieldsStep2');
-                if (!modalEl || modalEl.classList.contains('hidden') || !step2El || step2El.classList.contains('hidden')) {
-                    stopApprovalAutoCheck();
-                    return;
-                }
-                await checkAdminApprovalStatus(true);
-            }, 5000);
-        }
-
-        function stopApprovalAutoCheck() {
-            if (approvalAutoPollTimer) {
-                clearInterval(approvalAutoPollTimer);
-                approvalAutoPollTimer = null;
-            }
-        }
-
-        function isCustomerApproved(cust) {
-            if (!cust) return false;
-            const statusStr = cust.status ? String(cust.status).trim().toLowerCase() : '';
-            return statusStr === 'مفعل' || statusStr === 'مفعّل' || statusStr === 'approved' || statusStr === 'active';
-        }
-
-        function completeAutoLoginOnActivation(custData, fallbackRegData = null) {
-            const phoneRaw = (custData && custData.phone) ? String(custData.phone).trim() : (fallbackRegData ? fallbackRegData.phone : '');
-            const phone = normalizeComparablePhone(phoneRaw);
-            const name = (custData && custData.name) ? String(custData.name).trim() : ((fallbackRegData && fallbackRegData.name) ? fallbackRegData.name : 'عميل ميرو');
-            const address = (custData && custData.address) ? String(custData.address).trim() : ((fallbackRegData && fallbackRegData.address) ? fallbackRegData.address : '');
-
-            if (!phone) return;
-
-            const wasAlreadyLoggedInSameUser = state.user && normalizeComparablePhone(state.user.phone) === phone;
-
-            stopApprovalAutoCheck();
-            state.user = { phone, name, address };
-            localStorage.setItem('miro_user', JSON.stringify(state.user));
-            tempRegistrationData = null;
-
-            bindCustomerOneSignalUser(window.OneSignal, phone);
-
-            updateProfileUI();
-            updateCartUI();
-
-            if (!wasAlreadyLoggedInSameUser) {
-                const notifTitle = state.lang === 'ar' ? "تم تفعيل حسابك وتسجيل الدخول 🎉" : "Account Activated & Signed In 🎉";
-                const notifBody = state.lang === 'ar'
-                    ? `أهلاً بك يا ${name}، تم تفعيل حسابك بنجاح وتم تسجيل دخولك تلقائياً.`
-                    : `Welcome ${name}, your account has been activated and you are now signed in automatically.`;
-
-                addNotificationToCenter(notifTitle, notifBody);
-                showToast(
-                    state.lang === 'ar'
-                        ? "تم تفعيل حسابك وتسجيل الدخول تلقائياً!"
-                        : "Account activated and signed in automatically!",
-                    "fa-circle-check",
-                    3500
-                );
-            }
-        }
-
-        window.addEventListener('DOMContentLoaded', () => {
-            applyLanguageUI();
-            renderProducts(state.products);
-            updateCartUI();
-            updateProfileUI();
-            updateOrdersHistoryUI();
-            renderNotificationsUI();
-            fetchDataFromSheets();
-
-            setTimeout(() => {
-                hideLoadingScreen();
-            }, 3000);
-
-            const selectedPayment = document.querySelector('input[name="paymentMethod"]:checked');
-            const submitBtn = document.getElementById('btnSubmitOrder');
-            const box = document.getElementById('instapayActionBox');
-            if (selectedPayment && selectedPayment.value === 'InstaPay') {
-                if (box) box.classList.remove('hidden');
-                if (submitBtn) submitBtn.classList.add('hidden');
-            }
-
-            setInterval(() => {
-                fetchDataFromSheets(true);
-            }, 15000);
-
-            document.addEventListener('visibilitychange', () => {
-                if (document.visibilityState === 'visible') {
-                    fetchDataFromSheets(true);
-                }
-            });
-            window.addEventListener('focus', () => {
-                fetchDataFromSheets(true);
-            });
-        });
-
-        function hideLoadingScreen() {
-            const loader = document.getElementById('loading-screen');
-            if (loader) {
-                loader.style.opacity = '0';
-                loader.style.visibility = 'hidden';
-                setTimeout(() => { loader.style.display = 'none'; }, 500);
-            }
-        }
-
-        function changeLanguage(newLang) {
-            state.lang = newLang;
-            localStorage.setItem('miro_lang', newLang);
-            document.documentElement.lang = newLang;
-            document.documentElement.dir = newLang === 'ar' ? 'rtl' : 'ltr';
-            applyLanguageUI();
-            renderProducts(state.products);
-            updateCartUI();
-            updateProfileUI();
-            updateOrdersHistoryUI();
-        }
-
-        function applyLanguageUI() {
-            const l = i18n[state.lang];
-            const searchInput = document.getElementById('searchInput');
-            if (searchInput) searchInput.placeholder = state.lang === 'ar' ? 'ابحث عن خضار، فواكه...' : 'Search fruits, veggies...';
-            const langSelect = document.getElementById('langSelect');
-            if (langSelect) langSelect.value = state.lang;
-            document.querySelectorAll('[data-i18n]').forEach(el => {
-                const key = el.getAttribute('data-i18n');
-                if (l[key]) el.textContent = l[key];
-            });
-            updateHeaderLocationUI();
-        }
-
-        function updateHeaderLocationUI() {
-            const locSpan = document.getElementById('deliveryHeaderLocation');
-            if (!locSpan) return;
-            if (state.user) {
-                locSpan.textContent = state.lang === 'ar' ? `التوصيل إلى: ${state.user.name || ''} - ${state.user.address || ''}` : `Deliver to: ${state.user.name || ''} - ${state.user.address || ''}`;
-            } else {
-                locSpan.textContent = i18n[state.lang].deliverTo;
-            }
-        }
-
-        function switchTab(tabName) {
-            document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
-            document.getElementById(`tab-${tabName}`).classList.remove('hidden');
-            document.querySelectorAll('.nav-btn').forEach(btn => {
-                btn.classList.remove('text-amazon-orange', 'font-bold');
-                btn.classList.add('text-gray-500');
-            });
-            const activeBtn = document.getElementById(`nav-${tabName}`);
-            if (activeBtn) {
-                activeBtn.classList.add('text-amazon-orange', 'font-bold');
-                activeBtn.classList.remove('text-gray-500');
-            }
-            fetchDataFromSheets();
-        }
-
-        async function fetchDataFromSheets(isBackgroundSync = false) {
-            if (!state.settings.scriptUrl) { if (!isBackgroundSync) hideLoadingScreen(); return; }
-            const baseUrl = state.settings.scriptUrl.trim();
-            const urlSep = baseUrl.includes('?') ? '&' : '?';
+            showAdminToast("جاري حفظ تعديل المنتج...", "fa-spinner fa-spin");
             try {
-                const response = await fetch(`${baseUrl}${urlSep}action=getAll&_nocache=${Date.now()}`, { cache: 'no-store', redirect: 'follow' });
-                if (response.ok) {
-                    const data = await response.json();
-                    if (data.customers && Array.isArray(data.customers)) {
-                        state.customers = data.customers;
-
-                        const pendingPhoneRaw = (state.user && state.user.phone)
-                            ? state.user.phone
-                            : (tempRegistrationData && tempRegistrationData.phone ? tempRegistrationData.phone : null);
-
-                        if (pendingPhoneRaw) {
-                            const targetPhone = normalizeComparablePhone(pendingPhoneRaw);
-                            const matchedCust = state.customers.find(c => normalizeComparablePhone(c.phone) === targetPhone);
-                            if (matchedCust) {
-                                if (!isCustomerApproved(matchedCust)) {
-                                    if (state.user) {
-                                        handleSignOut();
-                                        showToast(state.lang === 'ar' ? "تم تسجيل الخروج: حسابك قيد المراجعة أو تم إيقافه من الإدارة" : "Signed out: Account pending or deactivated", "fa-triangle-exclamation");
-                                    }
-                                } else {
-                                    const modalEl = document.getElementById('loginModal');
-                                    const wasPendingActivation = !state.user || Boolean(tempRegistrationData);
-                                    completeAutoLoginOnActivation(matchedCust, tempRegistrationData);
-                                    if (wasPendingActivation && modalEl && !modalEl.classList.contains('hidden')) {
-                                        closeLoginModal();
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (data.settings) {
-                        if (typeof data.settings.deliveryFee !== 'undefined' && !isNaN(data.settings.deliveryFee)) {
-                            state.settings.deliveryFee = Number(data.settings.deliveryFee);
-                        }
-                        if (typeof data.settings.storeOpen !== 'undefined') {
-                            state.settings.storeOpen = parseStoreOpenValue(data.settings.storeOpen);
-                        } else if (typeof data.settings.store_open !== 'undefined') {
-                            state.settings.storeOpen = parseStoreOpenValue(data.settings.store_open);
-                        }
-                    }
-
-                    if (data.orders && Array.isArray(data.orders)) {
-                        const phoneClean = (state.user && state.user.phone) ? normalizeComparablePhone(state.user.phone) : null;
-                        const userSheetOrders = phoneClean
-                            ? data.orders.filter(o => normalizeComparablePhone(o.phone || '') === phoneClean)
-                            : [];
-
-                        let localOrders = JSON.parse(localStorage.getItem('miro_orders')) || [];
-
-                        if (phoneClean) {
-                            const mergedById = new Map();
-                            userSheetOrders.forEach(sheetOrder => {
-                                const oid = String(sheetOrder.id).trim();
-                                const prevLocal = localOrders.find(l => String(l.id).trim() === oid);
-                                if (prevLocal && prevLocal.status !== sheetOrder.status) {
-                                    addNotificationToCenter("تحديث حالة الطلب 📦", `طلبك رقم ${oid} تغيرت حالته إلى: ${sheetOrder.status}`);
-                                }
-                                mergedById.set(oid, prevLocal ? { ...prevLocal, ...sheetOrder } : sheetOrder);
-                            });
-                            localOrders = Array.from(mergedById.values());
-                        } else {
-                            localOrders = localOrders.map(local => {
-                                const foundInSheet = data.orders.find(o => String(o.id).trim() === String(local.id).trim());
-                                if (foundInSheet && foundInSheet.status !== local.status) {
-                                    addNotificationToCenter("تحديث حالة الطلب 📦", `طلبك رقم ${local.id} تغيرت حالته إلى: ${foundInSheet.status}`);
-                                }
-                                return foundInSheet ? { ...local, status: foundInSheet.status, payment: foundInSheet.payment || local.payment, date: foundInSheet.date || local.date } : local;
-                            });
-                        }
-
-                        localStorage.setItem('miro_orders', JSON.stringify(localOrders));
-                        updateOrdersHistoryUI();
-                    }
-
-                    if (data.products && Array.isArray(data.products)) {
-                        state.products = data.products.filter(p => p.available !== false);
-
-                        const previousCartCount = state.cart.length;
-                        const removedItems = [];
-                        const priceChangedItems = [];
-
-                        state.cart = state.cart.reduce((acc, cartItem) => {
-                            const freshProduct = state.products.find(p => String(p.id) === String(cartItem.id));
-                            if (!freshProduct) {
-                                removedItems.push(cartItem.name);
-                                return acc;
-                            }
-
-                            const freshPrice = Number(freshProduct.price) || 0;
-                            const freshName = freshProduct.name || cartItem.name;
-                            const freshImage = freshProduct.image || cartItem.image;
-                            const freshUnit = freshProduct.unit || cartItem.unit || 'كجم';
-
-                            if (Number(cartItem.price) !== freshPrice) {
-                                priceChangedItems.push(freshName);
-                            }
-
-                            acc.push({
-                                ...cartItem,
-                                id: freshProduct.id,
-                                name: freshName,
-                                price: freshPrice,
-                                image: freshImage,
-                                unit: freshUnit
-                            });
-                            return acc;
-                        }, []);
-
-                        saveCart();
-                        renderProducts(state.products);
-
-                        if (previousCartCount > 0 && removedItems.length > 0) {
-                            showToast(
-                                state.lang === 'ar'
-                                    ? `تمت إزالة منتجات غير متاحة من السلة: ${removedItems.join('، ')}`
-                                    : `Removed unavailable items from cart: ${removedItems.join(', ')}`,
-                                "fa-triangle-exclamation",
-                                4000
-                            );
-                        } else if (priceChangedItems.length > 0) {
-                            showToast(
-                                state.lang === 'ar'
-                                    ? `تم تحديث أسعار بعض المنتجات في السلة: ${priceChangedItems.join('، ')}`
-                                    : `Updated prices for items in cart: ${priceChangedItems.join(', ')}`,
-                                "fa-circle-info",
-                                3500
-                            );
-                        }
-                    }
-
-                    updateCartUI();
+                const res = await postToScript({
+                    action: 'admin_update_product',
+                    id: prodId,
+                    price: priceVal,
+                    available: availVal
+                });
+                if (res && res.status === 'error') throw new Error(res.message || 'Error');
+                const prod = adminState.products.find(p => String(p.id) === String(prodId));
+                if (prod) {
+                    prod.price = priceVal;
+                    prod.available = availVal;
                 }
-            } catch (err) {
-                console.log("Fetch error:", err);
-            } finally {
-                if (!isBackgroundSync) {
-                    hideLoadingScreen();
-                }
-            }
-        }
-
-        function requestOrderCancellation(orderId) {
-            openCustomConfirm(state.lang === 'ar' ? "إلغاء الطلب" : "Cancel Order", state.lang === 'ar' ? "هل تريد حقاً إرسال طلب إلغاء لهذا الطلب؟" : "Are you sure you want to request cancellation?", async () => {
-                try {
-                    const response = await fetch(state.settings.scriptUrl, {
-                        method: 'POST',
-                        redirect: 'follow',
-                        body: JSON.stringify({ action: 'cancel', order_id: orderId })
-                    });
-                    const resData = await response.json();
-                    if (resData.status === "already_approved") {
-                        showToast(state.lang === 'ar' ? "عذراً، لا يمكن إلغاء الطلب لأنه تم قبوله بالفعل." : "Order cannot be cancelled as it's already approved.", "fa-circle-xmark");
-                    } else {
-                        showToast(state.lang === 'ar' ? "تم إرسال طلب الإلغاء بنجاح." : "Cancellation request sent successfully.", "fa-circle-check");
-                    }
-                    setTimeout(fetchDataFromSheets, 500);
-                } catch (e) { console.log(e); }
-            });
-        }
-
-        function requestOrderUncancel(orderId) {
-            openCustomConfirm(state.lang === 'ar' ? "التراجع عن الإلغاء" : "Revert Cancellation", state.lang === 'ar' ? "هل تريد التراجع عن طلب إلغاء هذا الطلب وإعادته لقيد الانتظار؟" : "Do you want to revert the cancellation request?", async () => {
-                try {
-                    const response = await fetch(state.settings.scriptUrl, {
-                        method: 'POST',
-                        redirect: 'follow',
-                        body: JSON.stringify({ action: 'uncancel', order_id: orderId })
-                    });
-                    const resData = await response.json();
-                    if (resData.status === "already_approved") {
-                        showToast(state.lang === 'ar' ? "عذراً، لا يمكن التعديل لأن الطلب تم قبوله بالفعل." : "Cannot revert, order is already approved.", "fa-circle-xmark");
-                    } else {
-                        showToast(state.lang === 'ar' ? "تم التراجع عن طلب الإلغاء واستمرار الطلب." : "Cancellation reverted successfully.", "fa-circle-check");
-                    }
-                    setTimeout(fetchDataFromSheets, 500);
-                } catch (e) { console.log(e); }
-            });
-        }
-
-        function parseArabicOrEnglishDate(dateStr) {
-            if (!dateStr) return 0;
-            if (typeof dateStr === 'number') return dateStr;
-
-            const str = String(dateStr).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
-            const dateMatch = str.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
-            const timeMatch = str.match(/(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?/);
-
-            if (dateMatch) {
-                let p1 = parseInt(dateMatch[1], 10);
-                let p2 = parseInt(dateMatch[2], 10);
-                let year = parseInt(dateMatch[3], 10);
-                if (year < 100) year += 2000;
-
-                let day = p1;
-                let month = p2 - 1;
-                if (p2 > 12) {
-                    month = p1 - 1;
-                    day = p2;
-                }
-
-                let hours = 0, minutes = 0, seconds = 0;
-                if (timeMatch) {
-                    hours = parseInt(timeMatch[1], 10);
-                    minutes = parseInt(timeMatch[2], 10);
-                    seconds = timeMatch[3] ? parseInt(timeMatch[3], 10) : 0;
-
-                    const isPM = str.includes('م') || str.toLowerCase().includes('pm');
-                    const isAM = str.includes('ص') || str.toLowerCase().includes('am');
-
-                    if (isPM && hours < 12) hours += 12;
-                    if (isAM && hours === 12) hours = 0;
-                }
-
-                const timestamp = new Date(year, month, day, hours, minutes, seconds).getTime();
-                if (!isNaN(timestamp)) return timestamp;
-            }
-
-            const fallback = new Date(str).getTime();
-            return isNaN(fallback) ? 0 : fallback;
-        }
-
-        function updateOrdersHistoryUI() {
-            const container = document.getElementById('ordersHistoryContainer');
-            if (!container) return;
-            
-            let localOrders = [];
-            try {
-                localOrders = JSON.parse(localStorage.getItem('miro_orders')) || [];
+                renderProductsAdmin();
+                showAdminToast("تم حفظ السعر وحالة التوافر بنجاح");
             } catch (e) {
-                localOrders = [];
-            }
-            
-            localOrders.sort((a, b) => {
-                const timeA = parseArabicOrEnglishDate(a.date);
-                const timeB = parseArabicOrEnglishDate(b.date);
-                
-                if (timeB !== timeA) {
-                    return timeB - timeA;
-                }
-                return 0;
-            });
-
-            const l = i18n[state.lang];
-            if (localOrders.length === 0) {
-                container.innerHTML = `<p class="text-gray-400 text-center py-2">${l.noOrders}</p>`;
-                return;
-            }
-
-            container.innerHTML = localOrders.map(order => {
-                const statusText = order.status ? String(order.status).trim() : 'قيد الانتظار';
-                const isCancelled = statusText.includes('تم الالغاء') || statusText.includes('تم الإلغاء') || statusText.includes('ملغي') || statusText.includes('Cancelled');
-                const isApproved = !isCancelled && (statusText.includes('تم') || statusText.includes('موافقة') || statusText.includes('مقبول') || statusText.includes('مؤكد'));
-                const isCancelRequested = !isCancelled && statusText.includes('إلغاء');
-
-                let statusBadgeClass = 'bg-yellow-100 text-yellow-800';
-                if (isCancelled) statusBadgeClass = 'bg-red-100 text-red-700 border border-red-200';
-                else if (isApproved) statusBadgeClass = 'bg-green-100 text-green-700';
-                else if (isCancelRequested) statusBadgeClass = 'bg-orange-100 text-orange-800';
-
-                const paymentText = order.payment ? String(order.payment).trim() : 'الدفع كاش عند الاستلام';
-                const isInstaPay = paymentText.toLowerCase().includes('instapay');
-                const isAiVerified = paymentText.includes('مؤكد');
-                
-                let paymentBadgeClass = 'bg-gray-200 text-gray-700';
-                let paymentIcon = 'fa-money-bill-wave';
-                if (isInstaPay) {
-                    paymentBadgeClass = isAiVerified ? 'bg-purple-100 text-purple-800 border border-purple-200' : 'bg-amber-50 text-amber-800 border border-amber-200';
-                    paymentIcon = 'fa-mobile-screen-button';
-                }
-
-                let actionButtonHtml = '';
-                if (isCancelled || isApproved) {
-                    actionButtonHtml = `<span class="text-gray-400 text-xs"><i class="fa-solid fa-lock ${isCancelled ? 'text-red-500' : 'text-emerald-600'}"></i></span>`;
-                } else if (isCancelRequested) {
-                    actionButtonHtml = `<div class="flex items-center gap-1.5"><span class="text-[10px] text-orange-600 font-bold bg-orange-50 px-2 py-0.5 rounded border border-orange-200">${state.lang === 'ar' ? 'قيد الإلغاء' : 'Cancelling'}</span><button onclick="requestOrderUncancel('${order.id}')" class="text-emerald-700 font-bold text-[10px] px-2 py-0.5 rounded border border-emerald-500 bg-emerald-50 hover:bg-emerald-100 transition"><i class="fa-solid fa-rotate-left"></i> ${state.lang === 'ar' ? 'تراجع' : 'Revert'}</button></div>`;
-                } else {
-                    actionButtonHtml = `<button onclick="requestOrderCancellation('${order.id}')" class="text-amber-800 font-bold text-[11px] px-2.5 py-0.5 rounded border border-amber-400 bg-amber-50 hover:bg-amber-100 transition">${state.lang === 'ar' ? 'طلب إلغاء' : 'Cancel'}</button>`;
-                }
-
-                return `
-                <div class="p-2.5 bg-gray-50 rounded-xl border border-gray-100 space-y-1.5 relative">
-                    <div class="flex justify-between items-center font-bold text-gray-800">
-                        <span class="text-emerald-700">${state.lang === 'ar' ? 'الإجمالي:' : 'Total:'} ${order.total} ${l.egp}</span>
-                        <div class="flex items-center gap-2"><span class="text-[10px] px-2 py-0.5 rounded font-bold ${statusBadgeClass}">${statusText}</span>${actionButtonHtml}</div>
-                    </div>
-                    
-                    <p class="text-gray-600 truncate">${l.itemsLabel} ${order.items}</p>
-
-                    <div class="flex items-center gap-1.5 text-[10px] font-bold">
-                        <span class="text-gray-500">${state.lang === 'ar' ? 'حالة الدفع:' : 'Payment:'}</span>
-                        <span class="px-2 py-0.5 rounded-md inline-flex items-center gap-1 ${paymentBadgeClass}">
-                            <i class="fa-solid ${paymentIcon}"></i> ${paymentText}
-                        </span>
-                    </div>
-
-                    <div class="flex justify-between items-center text-[10px] text-gray-500 font-semibold pt-1 border-t border-gray-200">
-                        <span>${l.orderIdLabel} <strong class="text-amazon-navy">${order.id}</strong></span><span>${order.date || ''}</span>
-                    </div>
-                </div>`;
-            }).join('');
-        }
-
-        function renderProducts(list) {
-            const grid = document.getElementById('productsGrid');
-            const countLabel = document.getElementById('productCount');
-            const l = i18n[state.lang];
-            if (!grid) return;
-            const availableOnly = list.filter(p => p.available !== false);
-            const filtered = state.selectedCategory === 'all' ? availableOnly : availableOnly.filter(p => p.category === state.selectedCategory);
-            if (countLabel) countLabel.textContent = `(${filtered.length} ${state.lang === 'ar' ? 'منتج' : 'items'})`;
-            if (filtered.length === 0) {
-                grid.innerHTML = `<div class="col-span-2 text-center py-8 text-gray-400 text-xs">${state.lang === 'ar' ? 'لا توجد منتجات مطابقة' : 'No matching products'}</div>`;
-                return;
-            }
-            grid.innerHTML = filtered.map(p => {
-                let imgSrc = (p.image && p.image.length > 5) ? p.image : 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=400';
-                const cartItem = state.cart.find(item => String(item.id) === String(p.id));
-                const itemQty = cartItem ? cartItem.qty : 0;
-                let actionButtonHtml = itemQty > 0 ? `
-                    <div class="flex items-center justify-between bg-gray-100 p-1 rounded-xl border border-gray-200">
-                        <button onclick="updateQty('${p.id}', 1)" class="w-8 h-8 bg-amazon-orange text-white font-black text-base rounded-lg flex items-center justify-center shadow-sm">+</button>
-                        <span class="font-black text-xs text-gray-800 px-3">${itemQty}</span>
-                        <button onclick="updateQty('${p.id}', -1)" class="w-8 h-8 bg-white text-gray-700 border border-gray-300 font-black text-base rounded-lg flex items-center justify-center shadow-sm">-</button>
-                    </div>` : `
-                    <button onclick="addToCart('${p.id}')" class="w-full bg-amazon-button hover:bg-amazon-buttonHover text-gray-900 font-extrabold text-xs py-2 rounded-xl shadow-sm transition">+ ${l.addToCart}</button>`;
-
-                return `
-                <div class="bg-white p-3 rounded-2xl shadow-sm border border-gray-100 flex flex-col justify-between">
-                    <div>
-                        <div class="relative w-full h-28 mb-2 rounded-xl overflow-hidden bg-gray-50">
-                            <img src="${imgSrc}" onerror="this.src='https://images.unsplash.com/photo-1540420773420-3366772f4999?w=400'" class="w-full h-full object-cover">
-                            <span class="absolute top-1.5 right-1.5 bg-amazon-navy/80 text-white text-[9px] px-2 py-0.5 rounded-full font-semibold">${p.category || ''}</span>
-                        </div>
-                        <h4 class="font-bold text-gray-800 text-xs line-clamp-1 mb-0.5">${p.name}</h4>
-                        <div class="text-[10px] text-gray-400 mb-0.5">${state.lang === 'ar' ? 'السعر لكل' : 'Price per'} ${p.unit || l.kg}</div>
-                        <div class="flex items-baseline gap-1 mb-2"><span class="font-extrabold text-sm text-emerald-700">${p.price} ${l.egp}</span></div>
-                    </div>
-                    <div>${actionButtonHtml}</div>
-                </div>`;
-            }).join('');
-        }
-
-        function filterCategory(cat, btnEl) {
-            state.selectedCategory = cat;
-            document.querySelectorAll('.cat-btn').forEach(b => {
-                b.classList.remove('bg-amazon-navy', 'text-white', 'font-bold');
-                b.classList.add('bg-white', 'text-gray-700', 'border', 'border-gray-200');
-            });
-            if (btnEl) {
-                btnEl.classList.remove('bg-white', 'text-gray-700', 'border', 'border-gray-200');
-                btnEl.classList.add('bg-amazon-navy', 'text-white', 'font-bold');
-            }
-            renderProducts(state.products);
-        }
-
-        function filterProducts() {
-            const term = document.getElementById('searchInput').value.toLowerCase().trim();
-            if (!term) { renderProducts(state.products); return; }
-            renderProducts(state.products.filter(p => p.name.toLowerCase().includes(term) || (p.category && p.category.toLowerCase().includes(term))));
-        }
-
-        function scrollToProducts() { document.getElementById('productsSection').scrollIntoView({ behavior: 'smooth' }); }
-
-        function addToCart(prodId) {
-            const prod = state.products.find(p => String(p.id) === String(prodId));
-            if (!prod) return;
-            const existing = state.cart.find(item => String(item.id) === String(prodId));
-            if (existing) existing.qty += 1;
-            else state.cart.push({ id: prod.id, name: prod.name, price: prod.price, image: prod.image, unit: prod.unit, qty: 1 });
-            saveCart();
-            renderProducts(state.products);
-            updateCartUI();
-        }
-
-        function updateQty(prodId, delta) {
-            const index = state.cart.findIndex(item => String(item.id) === String(prodId));
-            if (index !== -1) {
-                state.cart[index].qty += delta;
-                if (state.cart[index].qty <= 0) state.cart.splice(index, 1);
-            }
-            saveCart();
-            renderProducts(state.products);
-            updateCartUI();
-        }
-
-        function saveCart() { localStorage.setItem('miro_cart', JSON.stringify(state.cart)); }
-
-        function updateCartUI() {
-            const cartItemsContainer = document.getElementById('cartItems');
-            const cartEmpty = document.getElementById('cartEmpty');
-            const checkoutSection = document.getElementById('checkoutSection');
-            const cartBadge = document.getElementById('cartBadge');
-            const l = i18n[state.lang];
-
-            const totalQty = state.cart.reduce((sum, i) => sum + i.qty, 0);
-            if (cartBadge) cartBadge.textContent = totalQty;
-            if (!cartItemsContainer) return;
-
-            if (state.cart.length === 0) {
-                cartItemsContainer.innerHTML = '';
-                cartEmpty.classList.remove('hidden');
-                checkoutSection.classList.add('hidden');
-                return;
-            }
-
-            cartEmpty.classList.add('hidden');
-            checkoutSection.classList.remove('hidden');
-
-            cartItemsContainer.innerHTML = state.cart.map(item => `
-                <div class="flex items-center justify-between p-2.5 bg-gray-50 rounded-xl border border-gray-100">
-                    <div class="flex items-center gap-2.5">
-                        <img src="${item.image || 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=400'}" class="w-12 h-12 object-cover rounded-lg">
-                        <div>
-                            <h4 class="font-bold text-xs text-gray-800">${item.name}</h4>
-                            <div class="text-[10px] text-gray-500">${item.price} ${l.egp} × ${item.qty}</div>
-                        </div>
-                    </div>
-                    <div class="flex items-center gap-2">
-                        <span class="font-black text-xs text-emerald-700">${item.price * item.qty} ${l.egp}</span>
-                        <div class="flex items-center gap-1 border rounded-lg bg-white p-0.5">
-                            <button onclick="updateQty('${item.id}', 1)" class="w-5 h-5 bg-gray-100 text-gray-700 font-bold text-xs rounded">+</button>
-                            <span class="text-xs font-bold px-1">${item.qty}</span>
-                            <button onclick="updateQty('${item.id}', -1)" class="w-5 h-5 bg-gray-100 text-gray-700 font-bold text-xs rounded">-</button>
-                        </div>
-                    </div>
-                </div>`).join('');
-
-            const subtotal = state.cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
-            const delivery = state.settings.deliveryFee || 11;
-            document.getElementById('subtotalPrice').textContent = `${subtotal} ${l.egp}`;
-            document.getElementById('deliveryFee').textContent = `${delivery} ${l.egp}`;
-            document.getElementById('grandTotalPrice').textContent = `${subtotal + delivery} ${l.egp}`;
-        }
-
-        function resetSubmitOrderButton() {
-            const btn = document.getElementById('btnSubmitOrder');
-            if (btn) {
-                btn.disabled = false;
-                btn.innerHTML = `<i class="fa-solid fa-check-circle text-base"></i> <span>${i18n[state.lang].confirmOrder}</span>`;
+                console.error(e);
+                showAdminToast("حدث خطأ أثناء حفظ المنتج", "fa-circle-xmark");
             }
         }
 
-        async function submitOrder(customPaymentStatus = null) {
-            if (!isStoreOpenForOrders()) return;
+        function renderStoreControlUI() {
+            const badge = document.getElementById('storeStatusBadge');
+            const iconBox = document.getElementById('storeControlIconBox');
+            const desc = document.getElementById('storeControlDesc');
 
-            if (!state.user) {
-                showToast(state.lang === 'ar' ? "يرجى تسجيل الدخول أولاً لتأكيد الطلب!" : "Please sign in first!", "fa-user-lock");
-                openLoginModal('signin');
-                return;
+            if (adminState.storeOpen) {
+                badge.textContent = "● المتجر مفتوح ويستقبل الطلبات";
+                badge.className = "text-[11px] text-emerald-400 font-bold mt-0.5";
+                iconBox.className = "w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto text-3xl";
+                desc.textContent = "المتجر مفتوح حالياً ويستقبل طلبات العملاء بشكل طبيعي.";
+            } else {
+                badge.textContent = "● المتجر متوقف عن استقبال الطلبات";
+                badge.className = "text-[11px] text-red-400 font-bold mt-0.5";
+                iconBox.className = "w-16 h-16 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto text-3xl";
+                desc.textContent = "تم إيقاف عمل الأوردرات. لن يتمكن العملاء من إرسال طلبات جديدة الآن.";
             }
-            if (state.cart.length === 0) {
-                showToast(state.lang === 'ar' ? "سلة التسوق فارغة!" : "Cart is empty!", "fa-basket-shopping");
-                return;
-            }
+        }
 
-            const btn = document.getElementById('btnSubmitOrder');
-            if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fa-solid fa-spinner animate-spin"></i> ${state.lang === 'ar' ? 'جاري التحقق من السلة...' : 'Validating cart...'}`; }
-
-            const isCartValid = await validateAndSyncCartBeforeOrder();
-            if (!isCartValid) {
-                resetSubmitOrderButton();
-                return;
-            }
-
-            if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fa-solid fa-spinner animate-spin"></i> ${state.lang === 'ar' ? 'جاري إرسال الطلب...' : 'Sending...'}`; }
-
-            const subtotal = state.cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
-            const delivery = state.settings.deliveryFee || 11;
-            const grandTotal = subtotal + delivery;
-            const itemsSummary = state.cart.map(i => `${i.name} (${i.qty} ${i.unit || 'كجم'})`).join(', ');
-
-            const selectedPaymentEl = document.querySelector('input[name="paymentMethod"]:checked');
-            const paymentChoice = selectedPaymentEl ? selectedPaymentEl.value : 'كاش';
-            const paymentStatusText = customPaymentStatus ? customPaymentStatus : (paymentChoice === 'InstaPay' ? 'تم الدفع بـ InstaPay' : 'الدفع كاش عند الاستلام');
-
-            const clientRequestId = 'REQ-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9);
-
-            const payload = {
-                action: 'order', 
-                name: state.user.name, 
-                phone: state.user.phone, 
-                address: state.user.address,
-                items: itemsSummary, 
-                subtotal: subtotal, 
-                delivery: delivery, 
-                total: grandTotal, 
-                payment: paymentStatusText,
-                client_request_id: clientRequestId
-            };
-
-            let resData = null;
+        async function toggleStoreStatus(isOpen) {
+            showAdminToast(isOpen ? "جاري تشغيل الأوردرات..." : "جاري إيقاف الأوردرات...", "fa-spinner fa-spin");
             try {
-                const response = await fetch(state.settings.scriptUrl, { method: 'POST', redirect: 'follow', body: JSON.stringify(payload) });
-                resData = await response.json();
+                const res = await postToScript({ action: 'admin_toggle_store', store_open: isOpen });
+                if (res && res.status === 'error') throw new Error(res.message || 'Error');
+                adminState.storeOpen = isOpen;
+                renderStoreControlUI();
+                showAdminToast(isOpen ? "تم تشغيل الأوردرات بنجاح" : "تم إيقاف عمل الأوردرات");
             } catch (e) {
-                console.log("Submit order error:", e);
-                resetSubmitOrderButton();
-                showToast(state.lang === 'ar' ? "تعذر إرسال الطلب إلى السيرفر، حاول مرة أخرى." : "Failed to send order to server.", "fa-circle-xmark");
-                return;
+                console.error(e);
+                showAdminToast("تعذر تغيير حالة المتجر", "fa-circle-xmark");
             }
-
-            if (isOrderRejectedByServer(resData)) {
-                state.settings.storeOpen = false;
-                resetSubmitOrderButton();
-                showToast("غير مسموح بعمل طلبات جديدة الان", "fa-circle-xmark", 3500);
-                return;
-            }
-
-            const newOrderId = resData && resData.id ? String(resData.id) : ('ORD-' + Math.floor(100000 + Math.random() * 900000));
-            const currentTime = new Date().toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit', hour12: true, year: 'numeric', month: '2-digit', day: '2-digit' });
-
-            let localOrders = JSON.parse(localStorage.getItem('miro_orders')) || [];
-            localOrders.unshift({ 
-                id: newOrderId, 
-                total: grandTotal, 
-                items: itemsSummary, 
-                address: state.user.address, 
-                phone: state.user.phone, 
-                payment: paymentStatusText,
-                status: 'قيد الانتظار', 
-                date: currentTime 
-            });
-            localStorage.setItem('miro_orders', JSON.stringify(localOrders));
-
-            state.cart = [];
-            saveCart();
-            renderProducts(state.products);
-            updateCartUI();
-            updateOrdersHistoryUI();
-            resetSubmitOrderButton();
-
-            showToast(state.lang === 'ar' ? "تم إرسال طلبك بنجاح!" : "Order sent successfully!", "fa-circle-check");
-            switchTab('account');
-            fetchDataFromSheets();
-        }
-
-        function updateProfileUI() {
-            const l = i18n[state.lang];
-            if (state.user) {
-                document.getElementById('profileName').textContent = state.user.name || l.guest;
-                document.getElementById('profilePhone').textContent = state.user.phone || '';
-                document.getElementById('btnSignIn').classList.add('hidden');
-                document.getElementById('btnSignUp').classList.add('hidden');
-                document.getElementById('btnSignOut').classList.remove('hidden');
-            } else {
-                document.getElementById('profileName').textContent = l.guest;
-                document.getElementById('profilePhone').textContent = l.notLoggedIn;
-                document.getElementById('btnSignIn').classList.remove('hidden');
-                document.getElementById('btnSignUp').classList.remove('hidden');
-                document.getElementById('btnSignOut').classList.add('hidden');
-            }
-            updateHeaderLocationUI();
-        }
-
-        let authMode = 'signin';
-        function openLoginModal(mode = 'signin') { setAuthMode(mode); document.getElementById('loginModal').classList.remove('hidden'); }
-        function closeLoginModal() {
-            stopApprovalAutoCheck();
-            document.getElementById('loginModal').classList.add('hidden');
-            document.getElementById('authFieldsStep1').classList.remove('hidden');
-            document.getElementById('authFieldsStep2').classList.add('hidden');
-        }
-
-        function setAuthMode(mode) {
-            stopApprovalAutoCheck();
-            authMode = mode;
-            const tabIn = document.getElementById('modalTabSignIn');
-            const tabUp = document.getElementById('modalTabSignUp');
-            const signupFields = document.getElementById('signupOnlyFields');
-            const forgotPassBtn = document.getElementById('forgotPassContainer');
-
-            document.getElementById('authFieldsStep1').classList.remove('hidden');
-            document.getElementById('authFieldsStep2').classList.add('hidden');
-
-            if (mode === 'signin') {
-                tabIn.className = "w-1/2 pb-2 border-b-2 border-amazon-orange text-amazon-navy";
-                tabUp.className = "w-1/2 pb-2 text-gray-400 border-b-2 border-transparent";
-                signupFields.classList.add('hidden');
-                forgotPassBtn.classList.remove('hidden');
-            } else {
-                tabUp.className = "w-1/2 pb-2 border-b-2 border-amazon-orange text-amazon-navy";
-                tabIn.className = "w-1/2 pb-2 text-gray-400 border-b-2 border-transparent";
-                signupFields.classList.remove('hidden');
-                forgotPassBtn.classList.add('hidden');
-            }
-        }
-
-        function openForgotPasswordWhatsApp(event) {
-            if (event) event.preventDefault();
-            const phoneInput = document.getElementById('authPhone').value.trim();
-            let msgText = "مرحباً ميرو ماركت، نسيت كلمة المرور الخاصة بحسابي وأرغب في استرجاعها.";
-            if (phoneInput) msgText += `\nرقم الهاتف: ${phoneInput}`;
-            window.open(`https://wa.me/201002669119?text=${encodeURIComponent(msgText)}`, '_blank');
-        }
-
-        async function handleAuthSubmit() {
-            const phone = document.getElementById('authPhone').value.trim();
-            const password = document.getElementById('authPass').value.trim();
-            const name = document.getElementById('authName').value.trim();
-            const email = document.getElementById('authEmail').value.trim();
-            const address = document.getElementById('authAddress').value.trim();
-            const authBtn = document.getElementById('btnAuthSubmitStep1');
-
-            if (!phone || !password) {
-                showToast(state.lang === 'ar' ? "يرجى إدخال رقم الجوال وكلمة المرور!" : "Please enter phone and password!", "fa-circle-exclamation");
-                return;
-            }
-
-            if (authBtn) authBtn.disabled = true;
-            await fetchDataFromSheets(true);
-            if (authBtn) authBtn.disabled = false;
-
-            const normalizedInputPhone = normalizeComparablePhone(phone);
-
-            if (authMode === 'signin') {
-                const cust = state.customers.find(c => normalizeComparablePhone(c.phone) === normalizedInputPhone);
-                if (!cust) { showToast(state.lang === 'ar' ? "رقم الهاتف غير مسجل!" : "Phone not registered!", "fa-user-xmark"); return; }
-                if (String(cust.password).trim() !== password) { showToast(state.lang === 'ar' ? "كلمة المرور غير صحيحة!" : "Incorrect password!", "fa-lock"); return; }
-                if (!isCustomerApproved(cust)) {
-                    showToast(state.lang === 'ar' ? "حسابك ما زال قيد المراجعة والتفعيل من الإدارة." : "Account pending approval.", "fa-clock");
-                    return;
-                }
-
-                completeAutoLoginOnActivation(cust);
-                closeLoginModal();
-                fetchDataFromSheets();
-            } else {
-                if (!/^0\d{10,}$/.test(phone)) { showToast(state.lang === 'ar' ? "رقم الهاتف يجب أن يبدأ بـ 0 ولا يقل عن 11 رقم!" : "Invalid phone format!", "fa-phone"); return; }
-                if (password.length < 4) { showToast(state.lang === 'ar' ? "كلمة المرور يجب ألا تقل عن 4 خانات!" : "Password too short!", "fa-key"); return; }
-                if (!name || name.trim().split(/\s+/).length < 2) { showToast(state.lang === 'ar' ? "يرجى كتابة الاسم ثنائي على الأقل!" : "Enter full name!", "fa-user-pen"); return; }
-                if (!email.includes('@') || !email.toLowerCase().includes('.com')) { showToast(state.lang === 'ar' ? "يرجى إدخال بريد إلكتروني صحيح!" : "Invalid email!", "fa-envelope"); return; }
-                if (!address) { showToast(state.lang === 'ar' ? "يرجى إدخال العنوان التفصيلي!" : "Enter address!", "fa-location-dot"); return; }
-
-                const alreadyRegistered = state.customers.some(c => normalizeComparablePhone(c.phone) === normalizedInputPhone);
-                if (alreadyRegistered) {
-                    const existingCust = state.customers.find(c => normalizeComparablePhone(c.phone) === normalizedInputPhone);
-                    if (existingCust && isCustomerApproved(existingCust) && String(existingCust.password).trim() === password) {
-                        completeAutoLoginOnActivation(existingCust, { phone, name, email, address, password });
-                        closeLoginModal();
-                        fetchDataFromSheets();
-                        return;
-                    }
-                    showToast(state.lang === 'ar' ? "هذا الرقم مسجل مسبقاً! يرجى تسجيل الدخول بدلاً من إنشاء حساب جديد." : "Phone number is already registered. Please sign in.", "fa-circle-xmark", 4000);
-                    return;
-                }
-
-                if (authBtn) authBtn.disabled = true;
-                let regResData = null;
-                try {
-                    const regResponse = await fetch(state.settings.scriptUrl, {
-                        method: 'POST',
-                        redirect: 'follow',
-                        body: JSON.stringify({ action: 'register', phone, name, email, address, password, status: 'قيد الانتظار' })
-                    });
-                    regResData = await regResponse.json();
-                } catch (e) { console.log(e); }
-                if (authBtn) authBtn.disabled = false;
-
-                if (regResData && regResData.status === 'duplicate_phone') {
-                    showToast(state.lang === 'ar' ? "هذا الرقم مسجل مسبقاً! يرجى تسجيل الدخول بدلاً من إنشاء حساب جديد." : "Phone number is already registered. Please sign in.", "fa-circle-xmark", 4000);
-                    return;
-                }
-
-                tempRegistrationData = { phone, name, email, address, password };
-
-                bindCustomerOneSignalUser(window.OneSignal, phone);
-
-                const waUrl = `https://wa.me/201002669119?text=${encodeURIComponent(`مرحباً ميرو ماركت، طلب تفعيل حساب جديد:\nالاسم: ${name}\nالبريد الإلكتروني: ${email}\nرقم الجوال: ${phone}`)}`;
-                document.getElementById('btnSendWhatsappMsg').href = waUrl;
-                document.getElementById('authFieldsStep1').classList.add('hidden');
-                document.getElementById('authFieldsStep2').classList.remove('hidden');
-                document.getElementById('approvalStatusMsg').textContent = state.lang === 'ar' ? "جاري المتابعة التلقائية لحالة التفعيل..." : "Auto-checking activation status...";
-                startApprovalAutoCheck();
-            }
-        }
-
-        async function checkAdminApprovalStatus(isAutoCheck = false) {
-            const statusMsg = document.getElementById('approvalStatusMsg');
-            const btn = document.getElementById('btnCheckApproval');
-            if (!isAutoCheck) {
-                if (statusMsg) statusMsg.textContent = state.lang === 'ar' ? "جاري التحقق من حالة التفعيل..." : "Checking...";
-                if (btn) btn.disabled = true;
-            }
-
-            await fetchDataFromSheets(true);
-
-            const checkPhone = state.user ? state.user.phone : (tempRegistrationData ? tempRegistrationData.phone : null);
-            if (checkPhone) {
-                const cust = state.customers.find(c => normalizeComparablePhone(c.phone) === normalizeComparablePhone(checkPhone));
-                if (cust && isCustomerApproved(cust)) {
-                    completeAutoLoginOnActivation(cust, tempRegistrationData);
-                    closeLoginModal();
-                    if (btn) btn.disabled = false;
-                    return;
-                }
-            }
-            if (!isAutoCheck) {
-                if (statusMsg) statusMsg.textContent = state.lang === 'ar' ? "الحساب ما زال قيد الانتظار. يرجى إرسال رسالة الواتساب للإدارة." : "Account still pending.";
-                if (btn) btn.disabled = false;
-            }
-        }
-
-        function handleSignOut() {
-            stopApprovalAutoCheck();
-            logoutOneSignalUser();
-            tempRegistrationData = null;
-            state.user = null;
-            localStorage.removeItem('miro_orders');
-            localStorage.removeItem('miro_user');
-            updateProfileUI();
-            updateOrdersHistoryUI();
-            showToast(state.lang === 'ar' ? "تم تسجيل الخروج" : "Signed out", "fa-right-from-bracket");
         }
     </script>
 </body>
