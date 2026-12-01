@@ -704,8 +704,46 @@
             }
         });
 
+        let lastProductsSyncOk = false;
+
+        function normalizeArabicText(str) {
+            return String(str || '')
+                .trim()
+                .toLowerCase()
+                .replace(/[أإآ]/g, 'ا')
+                .replace(/ة/g, 'ه')
+                .replace(/ى/g, 'ي')
+                .replace(/\s+/g, ' ');
+        }
+
+        function findMatchingAvailableProduct(productsList, cartItem) {
+            if (!Array.isArray(productsList) || !cartItem) return null;
+            const itemId = (cartItem.id !== undefined && cartItem.id !== null) ? String(cartItem.id).trim() : '';
+            const itemNameNorm = normalizeArabicText(cartItem.name);
+
+            if (itemId !== '') {
+                const byId = productsList.find(p => isProductAvailable(p) && String(p.id).trim() === itemId);
+                if (byId) return byId;
+            }
+            if (itemNameNorm !== '') {
+                const byName = productsList.find(p => isProductAvailable(p) && normalizeArabicText(p.name) === itemNameNorm);
+                if (byName) return byName;
+            }
+            return null;
+        }
+
         async function validateAndSyncCartBeforeOrder() {
-            await fetchDataFromSheets(true);
+            const syncOk = await fetchDataFromSheets(true);
+            if (!syncOk && !lastProductsSyncOk) {
+                showToast(
+                    state.lang === 'ar'
+                        ? "تعذر التحقق من توافر المنتجات من السيرفر، تأكد من الإنترنت وحاول مرة أخرى."
+                        : "Could not verify product availability with server. Please check your connection.",
+                    "fa-circle-xmark",
+                    4000
+                );
+                return false;
+            }
 
             if (!state.cart || state.cart.length === 0) {
                 showToast(
@@ -719,9 +757,7 @@
             const removedNames = [];
 
             for (const item of state.cart) {
-                const fresh = state.products.find(
-                    p => String(p.id).trim() === String(item.id).trim() && isProductAvailable(p)
-                );
+                const fresh = findMatchingAvailableProduct(state.products, item);
                 if (fresh) {
                     validCart.push({
                         ...item,
@@ -1160,7 +1196,7 @@
         }
 
         async function fetchDataFromSheets(isBackgroundSync = false) {
-            if (!state.settings.scriptUrl) { if (!isBackgroundSync) hideLoadingScreen(); return; }
+            if (!state.settings.scriptUrl) { if (!isBackgroundSync) hideLoadingScreen(); return false; }
             const baseUrl = state.settings.scriptUrl.trim();
             const urlSep = baseUrl.includes('?') ? '&' : '?';
             try {
@@ -1245,15 +1281,14 @@
                             image: normalizeProductImageUrl(p.image)
                         }));
                         state.products = normalizedProducts.filter(p => isProductAvailable(p));
+                        lastProductsSyncOk = true;
 
                         const previousCartCount = state.cart.length;
                         const removedItems = [];
                         const priceChangedItems = [];
 
                         state.cart = state.cart.reduce((acc, cartItem) => {
-                            const freshProduct = state.products.find(
-                                p => String(p.id).trim() === String(cartItem.id).trim() && isProductAvailable(p)
-                            );
+                            const freshProduct = findMatchingAvailableProduct(state.products, cartItem);
                             if (!freshProduct) {
                                 removedItems.push(cartItem.name);
                                 return acc;
@@ -1302,9 +1337,12 @@
                     }
 
                     updateCartUI();
+                    return true;
                 }
+                return false;
             } catch (err) {
                 console.log("Fetch error:", err);
+                return false;
             } finally {
                 if (!isBackgroundSync) {
                     hideLoadingScreen();
@@ -1487,7 +1525,7 @@
             }
             grid.innerHTML = filtered.map(p => {
                 let imgSrc = normalizeProductImageUrl(p.image);
-                const cartItem = state.cart.find(item => String(item.id).trim() === String(p.id).trim());
+                const cartItem = state.cart.find(item => String(item.id).trim() === String(p.id).trim() || normalizeArabicText(item.name) === normalizeArabicText(p.name));
                 const itemQty = cartItem ? cartItem.qty : 0;
                 let actionButtonHtml = itemQty > 0 ? `
                     <div class="flex items-center justify-between bg-gray-100 p-1 rounded-xl border border-gray-200">
@@ -1537,7 +1575,7 @@
         function addToCart(prodId) {
             const prod = state.products.find(p => String(p.id).trim() === String(prodId).trim() && isProductAvailable(p));
             if (!prod) return;
-            const existing = state.cart.find(item => String(item.id).trim() === String(prodId).trim());
+            const existing = state.cart.find(item => String(item.id).trim() === String(prodId).trim() || normalizeArabicText(item.name) === normalizeArabicText(prod.name));
             if (existing) existing.qty += 1;
             else state.cart.push({ id: prod.id, name: prod.name, price: Number(prod.price) || 0, image: normalizeProductImageUrl(prod.image), unit: prod.unit, qty: 1 });
             saveCart();
