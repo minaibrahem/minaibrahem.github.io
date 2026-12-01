@@ -669,9 +669,63 @@
             }
         });
 
-        function openInstaPaySmart(event) {
+        async function validateAndSyncCartBeforeOrder() {
+            await fetchDataFromSheets(true);
+
+            if (!state.cart || state.cart.length === 0) {
+                showToast(
+                    state.lang === 'ar' ? "سلة التسوق فارغة!" : "Cart is empty!",
+                    "fa-basket-shopping"
+                );
+                return false;
+            }
+
+            const validCart = [];
+            const removedNames = [];
+
+            for (const item of state.cart) {
+                const fresh = state.products.find(p => String(p.id) === String(item.id) && p.available !== false);
+                if (fresh) {
+                    validCart.push({
+                        ...item,
+                        id: fresh.id,
+                        name: fresh.name || item.name,
+                        price: Number(fresh.price) || 0,
+                        image: fresh.image || item.image,
+                        unit: fresh.unit || item.unit || 'كجم'
+                    });
+                } else {
+                    removedNames.push(item.name);
+                }
+            }
+
+            if (removedNames.length > 0) {
+                state.cart = validCart;
+                saveCart();
+                renderProducts(state.products);
+                updateCartUI();
+                showToast(
+                    state.lang === 'ar'
+                        ? `تم حذف منتجات لم تعد متاحة من السلة (${removedNames.join('، ')})، راجع السلة ثم أعد المحاولة.`
+                        : `Removed unavailable items (${removedNames.join(', ')}). Please review your cart.`,
+                    "fa-circle-xmark",
+                    4000
+                );
+                return false;
+            }
+
+            state.cart = validCart;
+            saveCart();
+            updateCartUI();
+            return true;
+        }
+
+        async function openInstaPaySmart(event) {
             if (event) event.preventDefault();
             if (!isStoreOpenForOrders()) return;
+
+            const isCartValid = await validateAndSyncCartBeforeOrder();
+            if (!isCartValid) return;
             
             const fileInput = document.getElementById('receiptFileInput');
             const statusText = document.getElementById('ocrStatusText');
@@ -1150,12 +1204,58 @@
 
                     if (data.products && Array.isArray(data.products)) {
                         state.products = data.products.filter(p => p.available !== false);
-                        state.cart = state.cart.map(cartItem => {
+
+                        const previousCartCount = state.cart.length;
+                        const removedItems = [];
+                        const priceChangedItems = [];
+
+                        state.cart = state.cart.reduce((acc, cartItem) => {
                             const freshProduct = state.products.find(p => String(p.id) === String(cartItem.id));
-                            return freshProduct ? { ...cartItem, price: Number(freshProduct.price), name: freshProduct.name, image: freshProduct.image } : cartItem;
-                        });
+                            if (!freshProduct) {
+                                removedItems.push(cartItem.name);
+                                return acc;
+                            }
+
+                            const freshPrice = Number(freshProduct.price) || 0;
+                            const freshName = freshProduct.name || cartItem.name;
+                            const freshImage = freshProduct.image || cartItem.image;
+                            const freshUnit = freshProduct.unit || cartItem.unit || 'كجم';
+
+                            if (Number(cartItem.price) !== freshPrice) {
+                                priceChangedItems.push(freshName);
+                            }
+
+                            acc.push({
+                                ...cartItem,
+                                id: freshProduct.id,
+                                name: freshName,
+                                price: freshPrice,
+                                image: freshImage,
+                                unit: freshUnit
+                            });
+                            return acc;
+                        }, []);
+
                         saveCart();
                         renderProducts(state.products);
+
+                        if (previousCartCount > 0 && removedItems.length > 0) {
+                            showToast(
+                                state.lang === 'ar'
+                                    ? `تمت إزالة منتجات غير متاحة من السلة: ${removedItems.join('، ')}`
+                                    : `Removed unavailable items from cart: ${removedItems.join(', ')}`,
+                                "fa-triangle-exclamation",
+                                4000
+                            );
+                        } else if (priceChangedItems.length > 0) {
+                            showToast(
+                                state.lang === 'ar'
+                                    ? `تم تحديث أسعار بعض المنتجات في السلة: ${priceChangedItems.join('، ')}`
+                                    : `Updated prices for items in cart: ${priceChangedItems.join(', ')}`,
+                                "fa-circle-info",
+                                3500
+                            );
+                        }
                     }
 
                     updateCartUI();
@@ -1484,6 +1584,14 @@
             }
 
             const btn = document.getElementById('btnSubmitOrder');
+            if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fa-solid fa-spinner animate-spin"></i> ${state.lang === 'ar' ? 'جاري التحقق من السلة...' : 'Validating cart...'}`; }
+
+            const isCartValid = await validateAndSyncCartBeforeOrder();
+            if (!isCartValid) {
+                resetSubmitOrderButton();
+                return;
+            }
+
             if (btn) { btn.disabled = true; btn.innerHTML = `<i class="fa-solid fa-spinner animate-spin"></i> ${state.lang === 'ar' ? 'جاري إرسال الطلب...' : 'Sending...'}`; }
 
             const subtotal = state.cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
